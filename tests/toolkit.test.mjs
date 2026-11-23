@@ -59,6 +59,38 @@ test('both agents end every turn with the status line the session view reads', (
     assert.match(readAgent(name), /End every turn with a final line on its own: `STATUS: QUESTION` when you need the developer's answer or decision, `STATUS: DONE` otherwise\./, name);
 });
 
+test('the coordinator owns the collab pull through the collab skill and writes no items', () => {
+  const coordinator = readAgent('coordinator');
+
+  assert.ok(coordinator.includes('node ~/.claude/skills/collab/scripts/collab.mjs --collab pull --repository <project root>'));
+  assert.match(coordinator, /when the developer gives you a new goal and when a worker reports done/);
+  assert.match(coordinator, /You write nothing to the collab store yourself/);
+  assert.doesNotMatch(coordinator, /complete-change\.mjs/);
+});
+
+test('briefs carry every handoff assignment field, the collab item included', () => {
+  const coordinator = readAgent('coordinator');
+
+  for (const heading of ['Objective', 'Collab item', 'Starting state', 'Owns', 'Context', 'Done already', 'Expected output', 'Stop and ask'])
+    assert.ok(coordinator.includes(`- **${heading}**:`), heading);
+});
+
+test('workers skip the first-turn pull and own the collab item of their brief', () => {
+  const worker = readAgent('worker');
+
+  assert.match(worker, /skip the first-turn pull and do not relay a recap/);
+  assert.match(worker, /claim it before editing/);
+  assert.match(worker, /pass it as `collabItem` to SDD completion/);
+  assert.match(worker, /record `fixed` or `done` with the commit/);
+});
+
+test('the worker status carries the handoff return fields', () => {
+  const worker = readAgent('worker');
+
+  for (const field of ['State:', 'Summary:', 'Checks:', 'Open:', 'Next:'])
+    assert.match(worker, new RegExp(`^${field} `, 'm'), field);
+});
+
 test('the coordinator writes requests in the exact shape the extension accepts', () => {
   assert.match(readAgent('coordinator'), /^- `requests\/<name>\.json`: .*containing exactly `\{ "name": "<name>" \}`/m);
 });

@@ -21,7 +21,7 @@ const recordWorkerSession = ({ cwd, session_title: sessionName, session_id: sess
   writeFileSync(join(coordDir, 'sessions', `${sessionName}.id`), `${sessionId}\n`);
 };
 
-const sddScript = () => join(homedir(), '.claude', 'skills', 'sdd', 'scripts', 'complete-change.mjs');
+const collabScript = () => join(homedir(), '.claude', 'skills', 'collab', 'scripts', 'collab.mjs');
 
 const firstLine = (value) => String(value).trim().split(/\r?\n/)[0];
 
@@ -30,19 +30,19 @@ const recapContext = (stdout) => {
     const result = JSON.parse(stdout);
 
     if (!result.recap)
-      return 'SDD collaboration pull already run for this session: this project has no team mailbox, so there is no recap to report.';
+      return 'Collab pull already run for this session: this project has no team mailbox, so there is no recap to report.';
 
-    return `Team recap from the SDD collaboration pull, already run for this session. Report it first, exactly as returned, and do not pull again:\n${result.recap}`;
+    return `Team recap from the collab pull, already run for this session. Report it first, exactly as returned, and do not pull again:\n${result.recap}`;
   } catch {
-    return `SDD collaboration pull failed: unreadable output (${firstLine(stdout)}).`;
+    return `Collab pull failed: unreadable output (${firstLine(stdout)}).`;
   }
 };
 
 const pullTeam = (repository) => new Promise((resolve) => {
-  const script = sddScript();
+  const script = collabScript();
 
   if (!existsSync(script)) {
-    resolve(`SDD collaboration pull failed: the SDD skill script was not found at ${script}.`);
+    resolve(`Collab pull failed: the collab skill script was not found at ${script}.`);
 
     return;
   }
@@ -50,7 +50,7 @@ const pullTeam = (repository) => new Promise((resolve) => {
   const args = [script, '--collab', 'pull', '--repository', repository];
 
   execFile(process.execPath, args, { timeout: PULL_TIMEOUT_MS }, (error, stdout, stderr) => {
-    resolve(error ? `SDD collaboration pull failed: ${firstLine(stderr || error.message)}` : recapContext(stdout));
+    resolve(error ? `Collab pull failed: ${firstLine(stderr || error.message)}` : recapContext(stdout));
   });
 });
 

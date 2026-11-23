@@ -14,11 +14,11 @@ test('a real session started as toolkit:coordinator receives the start-up hook c
   try {
     const result = spawnSync('claude', [
       '-p', '--plugin-dir', pluginDir, '--agent', 'toolkit:coordinator', '--model', 'haiku',
-      'Quote verbatim the line in your context that starts with "SDD collaboration pull". Use no tools.',
+      'Quote verbatim the line in your context that starts with "Collab pull". Use no tools.',
     ], { cwd: project, encoding: 'utf8', timeout: 240_000 });
 
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /SDD collaboration pull already run for this session: this project has no team mailbox/);
+    assert.match(result.stdout, /Collab pull already run for this session: this project has no team mailbox/);
   } finally {
     rmSync(project, { recursive: true, force: true });
   }

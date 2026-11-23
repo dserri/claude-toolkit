@@ -350,9 +350,9 @@ describe('session-start hook', () => {
   before(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'coord-blackbox-')));
     home = path.join(root, 'home');
-    scriptDir = path.join(home, '.claude', 'skills', 'sdd', 'scripts');
+    scriptDir = path.join(home, '.claude', 'skills', 'collab', 'scripts');
     fs.mkdirSync(scriptDir, { recursive: true });
-    fs.writeFileSync(path.join(scriptDir, 'complete-change.mjs'), stub);
+    fs.writeFileSync(path.join(scriptDir, 'collab.mjs'), stub);
   });
 
   after(() => {
@@ -419,7 +419,7 @@ describe('session-start hook', () => {
   test('coordinator startup reports a failed pull', () => {
     setMode('fail');
     const context = contextOf(runHook(coordinatorInput(newProject(false))));
-    assert.equal(context, 'SDD collaboration pull failed: stub broke badly');
+    assert.equal(context, 'Collab pull failed: stub broke badly');
   });
 
   test('coordinator startup reports a missing script', () => {
@@ -432,7 +432,7 @@ describe('session-start hook', () => {
       timeout: 30000
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.ok(contextOf(result.stdout).startsWith('SDD collaboration pull failed:'));
+    assert.ok(contextOf(result.stdout).startsWith('Collab pull failed:'));
   });
 
   test('coordinator resume does nothing', () => {

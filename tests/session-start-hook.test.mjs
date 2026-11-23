@@ -13,10 +13,10 @@ const withHome = (stubSource, run) => {
 
   try {
     if (stubSource !== undefined) {
-      const scripts = join(home, '.claude', 'skills', 'sdd', 'scripts');
+      const scripts = join(home, '.claude', 'skills', 'collab', 'scripts');
 
       mkdirSync(scripts, { recursive: true });
-      writeFileSync(join(scripts, 'complete-change.mjs'), stubSource);
+      writeFileSync(join(scripts, 'collab.mjs'), stubSource);
     }
 
     return run(home);
@@ -51,7 +51,7 @@ process.stdout.write(${JSON.stringify(stdout)});
 
 const coordinator = (cwd) => ({ hook_event_name: 'SessionStart', source: 'startup', agent_type: 'toolkit:coordinator', cwd });
 
-test('the coordinator receives the team recap from the SDD pull for its project', () => {
+test('the coordinator receives the team recap from the collab pull for its project', () => {
   withHome(recordingStub(JSON.stringify({ mailbox: 'github.com/team/collab', recap: '**team**: 2 waiting for you' })), (home) => {
     const context = contextOf(runHook(home, coordinator('P:\\repos\\project')));
 
@@ -70,19 +70,31 @@ test('a failing pull is reported in one line', () => {
   withHome('process.stderr.write("network down\\nstack line"); process.exit(3);', (home) => {
     const context = contextOf(runHook(home, coordinator('P:\\repos\\project')));
 
-    assert.equal(context, 'SDD collaboration pull failed: network down');
+    assert.equal(context, 'Collab pull failed: network down');
   });
 });
 
 test('unreadable pull output is reported as a failure', () => {
   withHome('process.stdout.write("not json");', (home) => {
-    assert.equal(contextOf(runHook(home, coordinator('P:\\repos\\project'))), 'SDD collaboration pull failed: unreadable output (not json).');
+    assert.equal(contextOf(runHook(home, coordinator('P:\\repos\\project'))), 'Collab pull failed: unreadable output (not json).');
   });
 });
 
-test('a missing SDD skill is reported as a failure', () => {
+test('a missing collab skill is reported as a failure', () => {
   withHome(undefined, (home) => {
-    assert.match(contextOf(runHook(home, coordinator('P:\\repos\\project'))), /^SDD collaboration pull failed: the SDD skill script was not found at /);
+    assert.match(contextOf(runHook(home, coordinator('P:\\repos\\project'))), /^Collab pull failed: the collab skill script was not found at /);
+  });
+});
+
+test('the pull uses the collab skill, never the old SDD entry point', () => {
+  withHome(undefined, (home) => {
+    const legacy = join(home, '.claude', 'skills', 'sdd', 'scripts');
+
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, 'complete-change.mjs'), recordingStub(JSON.stringify({ recap: 'legacy recap' })));
+
+    assert.match(contextOf(runHook(home, coordinator('P:\\repos\\project'))), /^Collab pull failed: the collab skill script was not found at .*collab\.mjs\.$/);
+    assert.equal(existsSync(join(home, 'args.json')), false);
   });
 });
 

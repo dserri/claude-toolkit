@@ -71,7 +71,7 @@ Open the project folder, then Command Palette → "Toolkit: Open Claude here on 
 
 ## Part 2: Coordinator (optional)
 
-Requires Part 1. In the project folder: Command Palette → "Toolkit: Enable coordinator in this folder". It records the folder on this machine, creates `.coord/` (excluded from Git through `.git/info/exclude`) and opens a `coordinator` tab. From then on the coordinator opens with the folder; tell it the goal and it creates worker tabs. See README.md for how it works. Sessions load the toolkit plugin from the clone automatically; no plugin install is needed.
+Requires Part 1. In the project folder: Command Palette → "Toolkit: Enable coordinator in this folder". It records the folder on this machine, creates `.coord/` (excluded from Git through `.git/info/exclude`) and opens a `coordinator` tab. From then on the coordinator opens with the folder; tell it the goal and it creates worker tabs. The team recap needs SDD 0.3.0-rc.80 or later with its `collab` skill (`~/.claude/skills/collab`); without it the coordinator says the pull failed and carries on. See README.md for how it works. Sessions load the toolkit plugin from the clone automatically; no plugin install is needed.
 
 ## Settings
 
@@ -107,4 +107,3 @@ Then delete the extension link (`~/.vscode/extensions/dserri.claude-toolkit-0.0.
 
 - **No cards appear:** the session was started before the hooks were installed (restart it), or the folder's workspace trust was not accepted (Claude Code runs hooks only in trusted folders). Hook errors are logged to `~/.agent-status/hook.log`.
 - **Headless sessions** (`claude -p`, SDK, SDD's reviewer) are skipped on purpose.
-- **Windows Terminal windows flashing during SDD checks** come from SDD 0.3.0-rc.47 and later (check commands started without a hidden window), not from this toolkit; a fix has been requested from the SDD maintainer.

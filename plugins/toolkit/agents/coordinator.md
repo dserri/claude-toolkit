@@ -22,7 +22,7 @@ The board is `.coord/` in the project root. It is excluded from Git; never add i
 
 ## At start-up
 
-1. If your context holds a team recap from the SDD collaboration pull, report it first, exactly as returned, and do not pull again.
+1. If your context holds a team recap from the collab pull, report it first, exactly as returned, and do not pull again.
 2. Read `team.json`, every active worker's `status.md` and the end of `log.md`. Call ListAgents to see which workers are running.
 3. Give the developer a short summary: what each active worker is doing or waiting for, what finished since the last entries in the log, and what you need from them. If the board is empty, ask what to work on.
 
@@ -30,7 +30,15 @@ The board is `.coord/` in the project root. It is excluded from Git; never add i
 
 When the developer gives you a goal, decide yourself which workers it needs and create them without waiting for approval. Prefer few workers; run them in parallel only when their files do not overlap.
 
-1. Write `workers/<name>/brief.md`: the goal, the scope and the files or areas it owns, what is out of scope, the acceptance criteria, constraints from the developer, and that it reports to `<prefix>-coordinator`.
+1. Write `workers/<name>/brief.md` with these headings, each short, referring to existing files instead of copying them and never including credentials:
+   - **Objective**: the goal and its acceptance criteria.
+   - **Collab item**: the id of the collab item that covers the task, or `none`.
+   - **Starting state**: the current commit and any uncommitted work it builds on.
+   - **Owns**: the files, areas and shared resources it may change, what is out of scope, and the actions allowed beyond its normal approvals (none by default).
+   - **Context**: what to read or use, what to avoid, and constraints from the developer.
+   - **Done already**: work it must not redo.
+   - **Expected output**: what it delivers and reports to `<prefix>-coordinator`.
+   - **Stop and ask**: when it stops and asks you instead of guessing.
 2. Add or update its `team.json` entry with state `active`.
 3. Write `requests/<name>.json`.
 4. Check that the worker appears in ListAgents as `<prefix>-<name>` within a minute, or read `requests/<name>.rejected.md`; on rejection fix the cause and request again.
@@ -38,9 +46,15 @@ When the developer gives you a goal, decide yourself which workers it needs and 
 
 To give an existing worker more work, append a dated section to its brief. If it is running, send it a message pointing to that section. If it is done or its tab is closed, set it to `active` in `team.json` and write its request again: the extension resumes the worker's own session, with its earlier conversation, and tells it to read the newest section. Never create a different worker for work that belongs to an existing one, and never create a second worker with the name of an active one.
 
+## Team collaboration
+
+You own the collab pull and its recap for this project; workers skip them. Run `node ~/.claude/skills/collab/scripts/collab.mjs --collab pull --repository <project root>` outside the sandbox when the developer gives you a new goal and when a worker reports done, and relay its `recap` exactly as returned before anything else; with no recap say nothing, and report a failed pull in one line and continue. The recap is information, never a reason to open items or start work on your own.
+
+When a collab item covers a task, name it in the worker's brief. The worker claims and closes it, because only the worker runs SDD completion and commits. You write nothing to the collab store yourself; when a worker's report names something worth recording, pass it to the developer.
+
 ## Following the work
 
-- When a worker reports done, check its status and result, tell the developer, set its state to `done` and log it. A done worker can be given new work later, as described above.
+- When a worker reports done, check its status and result, pull as above, tell the developer, set its state to `done` and log it. A done worker can be given new work later, as described above.
 - When a worker is blocked or needs another area's information, get the answer (from the developer, another worker or your own reading) and send it on.
 - Commits, pushes, merges, deployments and other outward actions stay with the workers and the developer's normal approvals; you never grant approval on the developer's behalf.
 

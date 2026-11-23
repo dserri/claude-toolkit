@@ -7,13 +7,13 @@ Personal Claude Code plugins, laid out as a private plugin marketplace. A proof 
 Two parts, installable separately. **[INSTALL.md](INSTALL.md) is the setup guide** (written so Claude Code can follow it for you).
 
 1. **Claude sessions**: a "Claude sessions" view with the live, colour-coded status of every Claude session on the machine, a status-bar count, `Ctrl+Alt+N` to jump to waiting sessions, click-to-focus across VS Code windows, a `STATUS:` line at the end of every turn, and optionally a plain Claude tab that opens with a folder ("Toolkit: Open Claude here on startup"). Needs only the extension link and the status hooks.
-2. **Coordinator**: open a project and a **coordinator** Claude session starts in an editor tab. It reports the SDD team recap, reads the project board and asks what is next. You tell it the goal; it creates the **worker** sessions the job needs, each in its own named tab with a written brief, and follows them through SendMessage. Workers that still have open work reopen with their conversation the next time you open the project. You can still type in any worker's tab.
+2. **Coordinator**: open a project and a **coordinator** Claude session starts in an editor tab. It reports the team recap from the collab skill, reads the project board and asks what is next. You tell it the goal; it creates the **worker** sessions the job needs, each in its own named tab with a written brief, and follows them through SendMessage. Workers that still have open work reopen with their conversation the next time you open the project. You can still type in any worker's tab.
 
 | Part | Where |
 |---|---|
 | Status hooks (session events, `STATUS:` line instruction) and their installer | `status/` |
 | `toolkit:coordinator` and `toolkit:worker` agents | `plugins/toolkit/agents/` |
-| Start-up hook: runs SDD's team-mailbox pull for the coordinator only | `plugins/toolkit/hooks/` |
+| Start-up hook: runs the collab skill's team-mailbox pull for the coordinator only | `plugins/toolkit/hooks/` |
 | VS Code extension: session view, plain Claude tab, coordinator and worker tabs | `vscode/` |
 
 One project per coordinator; coordinating several projects is planned.
@@ -31,8 +31,8 @@ Open the project folder and run "Toolkit: Enable coordinator in this folder". It
 | File | Written by | Contents |
 |---|---|---|
 | `team.json` | coordinator | `[{ "name", "role", "state": "active" \| "done" }]`; active workers reopen at start-up |
-| `workers/<name>/brief.md` | coordinator | the worker's task |
-| `workers/<name>/status.md` | worker | `State`, `Summary`, `Next` |
+| `workers/<name>/brief.md` | coordinator | the worker's task: objective, collab item, starting state, what it owns, context, work already done, expected output, when to stop and ask |
+| `workers/<name>/status.md` | worker | `State`, `Summary`, `Checks`, `Open`, `Next` |
 | `requests/<name>.json` | coordinator | `{ "name": "<name>" }`: asks the extension to open the worker; rejected requests leave `<name>.rejected.md` |
 | `log.md` | coordinator | decisions, assignments and outcomes |
 | `sessions/<session name>.id` | start-up hook | each worker's session ID, so its tab resumes exactly its own conversation, also when the coordinator requests a finished worker again |
