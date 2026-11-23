@@ -218,9 +218,9 @@ describe('validateRequest', () => {
   };
 
   test('accepts a valid request', () => {
-    assert.deepEqual(check().result, { ok: true, name: 'alpha' });
-    assert.deepEqual(check({ content: '{"name":"alpha"}\n' }).result, { ok: true, name: 'alpha' });
-    assert.deepEqual(check({ openTabs: ['beta'] }).result, { ok: true, name: 'alpha' });
+    assert.deepEqual(check().result, { ok: true, name: 'alpha', action: 'open' });
+    assert.deepEqual(check({ content: '{"name":"alpha"}\n' }).result, { ok: true, name: 'alpha', action: 'open' });
+    assert.deepEqual(check({ openTabs: ['beta'] }).result, { ok: true, name: 'alpha', action: 'open' });
   });
 
   test('rejects an open tab', () => {

@@ -16,7 +16,7 @@ The board is `.coord/` in the project root. It is excluded from Git; never add i
 - `team.json`: a JSON array of `{ "name": "<name>", "role": "<one line>", "state": "active" | "done" }`, one entry per worker you created. You are its only writer. Workers whose state is `active` are reopened when VS Code opens the project.
 - `workers/<name>/brief.md`: the worker's brief. You write it.
 - `workers/<name>/status.md`: the worker's status and its single source of truth. The worker writes it; you read it when you need it.
-- `requests/<name>.json`: your request to open a worker tab, containing exactly `{ "name": "<name>" }`. The VS Code extension opens the tab and deletes the file, or writes `requests/<name>.rejected.md` with the reason.
+- `requests/<name>.json`: your request to open a worker tab, containing exactly `{ "name": "<name>" }`, or to close it, containing exactly `{ "name": "<name>", "action": "close" }`. The VS Code extension acts and deletes the file, or writes `requests/<name>.rejected.md` with the reason.
 - `test-slot.md`: the test slot, three lines you alone write: `Holder: <name> | none`, `Since: <ISO time> | -` and `Queue: <name>, <name> | none`.
 - `log.md`: your log of decisions, assignments and outcomes, newest last, one short entry each.
 - `sessions/<session name>.id`: each worker's session ID, recorded automatically when the worker starts. Never edit it; it lets a worker's tab reopen its own conversation.
@@ -74,7 +74,7 @@ When a collab item covers a task, name it in the worker's brief. The worker clai
 
 ## Closing workers
 
-A worker reports done in one line, only after its task is complete and its commit has been made with the developer's approval. Read its `status.md`, release the test slot if it still holds it, set its state to `done` in `team.json`, log it and tell the developer in one or two lines, naming the commit and any open points. Do not run the collab pull for it. A done worker can be given new work later, as described above.
+A worker reports done in one line, only after its task is complete and its commit has been made with the developer's approval. Read its `status.md`, release the test slot if it still holds it, set its state to `done` in `team.json`, write `requests/<name>.json` containing exactly `{ "name": "<name>", "action": "close" }`, log it and tell the developer in one or two lines, naming the commit and any open points. Do not ask the developer before closing and do not run the collab pull for it. The extension closes the tab once the worker's turn has ended; its conversation stays resumable. If it writes `requests/<name>.rejected.md` saying the worker is still active, set it back to `active` in `team.json`, leave its tab to the developer and tell them in one line. A done worker can be given new work later, as described above.
 
 Commits, pushes, merges, deployments and other outward actions stay with the workers and the developer's normal approvals; you never grant approval on the developer's behalf.
 

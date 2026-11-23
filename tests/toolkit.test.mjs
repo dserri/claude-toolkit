@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const pluginRoot = join(root, 'plugins', 'toolkit');
@@ -64,7 +65,7 @@ test('the coordinator owns the collab pull through the collab skill and writes n
 
   assert.ok(coordinator.includes('node ~/.claude/skills/collab/scripts/collab.mjs --collab pull --repository <project root>'));
   assert.match(coordinator, /outside the sandbox when the developer gives you a new goal, and relay/);
-  assert.match(coordinator, /Do not run the collab pull for it\./);
+  assert.match(coordinator, /do not run the collab pull for it\./);
   assert.match(coordinator, /You write nothing to the collab store yourself/);
   assert.doesNotMatch(coordinator, /complete-change\.mjs/);
 });
@@ -125,6 +126,24 @@ test('the worker status carries the handoff return fields', () => {
 
 test('the coordinator writes requests in the exact shape the extension accepts', () => {
   assert.match(readAgent('coordinator'), /^- `requests\/<name>\.json`: .*containing exactly `\{ "name": "<name>" \}`/m);
+  assert.match(readAgent('coordinator'), /^- `requests\/<name>\.json`: .*containing exactly `\{ "name": "<name>", "action": "close" \}`/m);
+});
+
+test('the coordinator closes a done worker without asking and reopens it on a still-active note', () => {
+  const coordinator = readAgent('coordinator');
+
+  assert.match(coordinator, /set its state to `done` in `team\.json`, write `requests\/<name>\.json` containing exactly `\{ "name": "<name>", "action": "close" \}`/);
+  assert.match(coordinator, /Do not ask the developer before closing/);
+  assert.match(coordinator, /saying the worker is still active, set it back to `active` in `team\.json`/);
+});
+
+test('the request shapes in the coordinator prompt are the ones the extension accepts', () => {
+  const core = createRequire(import.meta.url)('../vscode/core.js');
+  const shapes = [...new Set([...readAgent('coordinator').matchAll(/containing exactly `(\{[^`]*\})`/g)].map((match) => match[1]))].map((shape) => shape.replaceAll('<name>', 'tester'));
+
+  assert.equal(shapes.length, 2);
+  for (const content of shapes)
+    assert.equal(core.validateRequest({ fileName: 'tester.json', content, openTabs: [], briefExists: () => true }).ok, true, content);
 });
 
 test('the extension adds only native, labelled VS Code UI: commands, settings and a tree view, no webview', () => {

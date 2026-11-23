@@ -45,7 +45,7 @@ When VS Code opens an enabled folder, the extension SHALL open the coordinator i
 
 ### Requirement: Worker requests
 
-The extension SHALL open a worker when the coordinator writes a request file on the board, and SHALL reject a request whose worker name is invalid, already open or has no brief, leaving a rejection note for the coordinator.
+The extension SHALL open a worker when the coordinator writes an open request on the board (`{ "name": "<name>" }`, optionally with `"action": "open"`), and SHALL reject a request whose worker name is invalid, already open or has no brief, or whose content has any other shape, leaving a rejection note for the coordinator.
 
 #### Scenario: Valid request
 
@@ -66,6 +66,11 @@ The extension SHALL open a worker when the coordinator writes a request file on 
 
 - **WHEN** a request carries a name with path separators, quotes, spaces or shell metacharacters, or a brief path outside `.coord/`
 - **THEN** no terminal opens and the request is answered with a rejection note
+
+#### Scenario: Unknown action
+
+- **WHEN** a request carries an action other than `open` or `close`, or any other field
+- **THEN** nothing opens or closes and the request is answered with a rejection note
 
 ### Requirement: Session command
 
@@ -112,3 +117,32 @@ The extension SHALL provide "Toolkit: Open Claude here on startup", which record
 
 - **WHEN** the developer runs the command and reopens the folder
 - **THEN** no Claude tab opens automatically
+
+### Requirement: Close requests
+
+On `{ "name": "<name>", "action": "close" }` the extension SHALL close that worker's tab, ending its Claude process, once the worker's current turn has ended as finished, or at once when its session has ended or is idle. If that turn ends any other way or a new turn starts, it SHALL cancel the close and leave a rejection note. A close for a tab that is not open SHALL do nothing.
+
+#### Scenario: Worker already finished
+
+- **WHEN** a close request arrives for a worker whose last turn ended as finished
+- **THEN** its tab closes and its session stays resumable by a later open request
+
+#### Scenario: Last turn still running
+
+- **WHEN** a close request arrives while the worker's turn is still running and that turn then ends as finished
+- **THEN** the tab closes only after the turn has ended
+
+#### Scenario: Worker still active
+
+- **WHEN** after a close request the worker's turn ends with a question, waiting for the test slot or with background tasks, or the developer starts a new turn
+- **THEN** the tab stays open and a rejection note says the worker is still active
+
+#### Scenario: Tab not open
+
+- **WHEN** a close request names a worker whose tab is not open in this window
+- **THEN** nothing happens and no rejection note is written
+
+#### Scenario: Reopened before closing
+
+- **WHEN** an open request for a worker arrives while its close is pending
+- **THEN** the pending close is cancelled and the tab stays open

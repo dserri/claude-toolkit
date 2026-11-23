@@ -12,8 +12,11 @@ let watching = false;
 
 const ENABLED_FOLDERS = 'enabledFolders';
 const PLAIN_FOLDERS = 'plainFolders';
+const CLOSE_CHECK_MS = 2_000;
 
 const coordDir = (folder) => path.join(folder, '.coord');
+
+const statusEventsFile = (sessionId) => path.join(os.homedir(), '.agent-status', 'sessions', `${sessionId}.jsonl`);
 
 const enabledFolders = (context) => context.globalState.get(ENABLED_FOLDERS, []);
 
@@ -89,6 +92,60 @@ const rejectRequest = (requestsDir, fileName, result) => {
   output.appendLine(`Rejected ${fileName}: ${result.reason}`);
 };
 
+const pendingCloses = new Map();
+let closeTimer;
+
+const sessionEvents = (folder, name) => {
+  const sessionId = core.recordedSessionId(readSessionRecord(folder, name));
+
+  return sessionId ? core.readStatusEvents(() => fs.readFileSync(statusEventsFile(sessionId), 'utf8')) : [];
+};
+
+const checkPendingCloses = () => {
+  for (const [sessionName, pending] of pendingCloses) {
+    if (pending.terminal.exitStatus !== undefined || !vscode.window.terminals.includes(pending.terminal)) {
+      pendingCloses.delete(sessionName);
+      continue;
+    }
+
+    const decision = core.closeDecision({ events: sessionEvents(pending.folder, pending.name), requestedAt: pending.requestedAt, now: Date.now() });
+
+    if (decision === 'wait')
+      continue;
+
+    pendingCloses.delete(sessionName);
+
+    if (decision === 'close') {
+      output.appendLine(`Closing ${pending.name}: its turn has ended.`);
+      pending.terminal.dispose();
+    } else {
+      rejectRequest(pending.requestsDir, `${pending.name}.json`, { name: pending.name, reason: `${pending.name} is still active (a question, the test slot, background tasks or a new turn), so its tab stays open.` });
+    }
+  }
+
+  if (pendingCloses.size === 0 && closeTimer) {
+    clearInterval(closeTimer);
+    closeTimer = undefined;
+  }
+};
+
+const requestClose = (folder, name, requestsDir) => {
+  const sessionName = core.workerSessionName(folder, name);
+  const terminal = tabsBySession.get(sessionName);
+
+  if (!terminal || !vscode.window.terminals.includes(terminal)) {
+    output.appendLine(`Close ${name}: no tab is open, nothing to do.`);
+
+    return;
+  }
+
+  pendingCloses.set(sessionName, { folder, name, terminal, requestsDir, requestedAt: Date.now() });
+  checkPendingCloses();
+
+  if (pendingCloses.size > 0 && !closeTimer)
+    closeTimer = setInterval(checkPendingCloses, CLOSE_CHECK_MS);
+};
+
 const handleRequest = (context, folder, file, { waitForWrite }) => {
   const fileName = path.basename(file);
   const requestsDir = path.dirname(file);
@@ -115,6 +172,9 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
 
   fs.rmSync(file, { force: true });
 
+  if (result.action === 'open')
+    pendingCloses.delete(core.workerSessionName(folder, result.name));
+
   if (!result.ok) {
     rejectRequest(requestsDir, fileName, result);
 
@@ -122,6 +182,12 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
   }
 
   fs.rmSync(path.join(requestsDir, `${result.name}.rejected.md`), { force: true });
+
+  if (result.action === 'close') {
+    requestClose(folder, result.name, requestsDir);
+
+    return;
+  }
 
   const { claudePath, pluginDir } = settings(context);
   const sessionRecord = readSessionRecord(folder, result.name);
@@ -285,6 +351,9 @@ const activate = (context) => {
     startForMode(context, folder);
 };
 
-const deactivate = () => {};
+const deactivate = () => {
+  if (closeTimer)
+    clearInterval(closeTimer);
+};
 
 module.exports = { activate, deactivate };

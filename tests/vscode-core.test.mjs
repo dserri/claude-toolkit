@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import core from '../vscode/core.js';
@@ -111,7 +111,13 @@ test('a team list that is not a JSON array is an error', () => {
 });
 
 test('a valid request opens the named worker', () => {
-  assert.deepEqual(validate({}), { ok: true, name: 'tester' });
+  assert.deepEqual(validate({}), { ok: true, name: 'tester', action: 'open' });
+  assert.deepEqual(validate({ content: '{"name":"tester","action":"open"}' }), { ok: true, name: 'tester', action: 'open' });
+});
+
+test('a close request needs no brief and may name a tab that is not open, or one that is', () => {
+  for (const overrides of [{}, { openTabs: ['coordinator', 'tester'] }, { briefExists: () => false }])
+    assert.deepEqual(validate({ content: '{"action":"close","name":"tester"}', ...overrides }), { ok: true, name: 'tester', action: 'close' }, JSON.stringify(overrides));
 });
 
 test('hostile or malformed requests are rejected with a reason', () => {
@@ -124,6 +130,12 @@ test('hostile or malformed requests are rejected with a reason', () => {
     [{ content: 'nope' }, /not valid JSON/],
     [{ content: '{"name":"other"}' }, /exactly/],
     [{ content: '{"name":"tester","prompt":"rm -rf /"}' }, /exactly/],
+    [{ content: '{"name":"tester","action":"delete"}' }, /exactly/],
+    [{ content: '{"name":"tester","action":"CLOSE"}' }, /exactly/],
+    [{ content: '{"name":"tester","action":["close"]}' }, /exactly/],
+    [{ content: '{"name":"tester","action":"close","prompt":"x"}' }, /exactly/],
+    [{ content: '{"name":"other","action":"close"}' }, /exactly/],
+    [{ content: '{"action":"close"}' }, /exactly/],
     [{ content: '["tester"]' }, /exactly/],
     [{ content: 'null' }, /exactly/],
     [{ openTabs: ['coordinator', 'tester'] }, /already open/],
@@ -227,4 +239,63 @@ test('stopping removes only that folder from a record, case-insensitively on Win
 
 test('the plugin folder defaults to plugins/toolkit next to the extension folder', () => {
   assert.equal(core.defaultPluginDir(join('P:', 'clone', 'vscode')), join('P:', 'clone', 'plugins', 'toolkit'));
+});
+
+describe('closeDecision', () => {
+  const requestedAt = 1_000_000;
+  const at = (offset, event, extra = {}) => ({ t: requestedAt + offset, event, promptId: extra.promptId ?? 'p1', ...extra });
+  const decide = (events) => core.closeDecision({ events, requestedAt, now: requestedAt + 60_000 });
+
+  test('closes a worker whose turn already ended as finished, or that has no session or never had a prompt', () => {
+    assert.equal(decide([at(-9000, 'UserPromptSubmit'), at(-1000, 'Stop', { asks: false, background: 0 })]), 'close');
+    assert.equal(decide([]), 'close');
+    assert.equal(decide([at(-5000, 'SessionStart')]), 'close');
+  });
+
+  test('waits while the last turn is still running, then follows how it ends', () => {
+    const running = [at(-9000, 'UserPromptSubmit'), at(-500, 'PostToolUse', { tool: 'SendMessage' })];
+
+    assert.equal(decide(running), 'wait');
+    assert.equal(decide([at(-9000, 'UserPromptSubmit'), at(-500, 'PermissionRequest', { tool: 'Bash' })]), 'wait');
+    assert.equal(decide([...running, at(2000, 'Stop', { asks: false, background: 0 })]), 'close');
+    assert.equal(decide([...running, at(2000, 'Stop', { asks: true })]), 'cancel');
+    assert.equal(decide([...running, at(2000, 'Stop', { waits: true })]), 'cancel');
+    assert.equal(decide([...running, at(2000, 'Stop', { background: 1 })]), 'cancel');
+  });
+
+  test('cancels when the worker is still active: it asked, waits for the slot, runs background work, or a new turn starts', () => {
+    const turn = [at(-9000, 'UserPromptSubmit')];
+
+    assert.equal(decide([...turn, at(-1000, 'Stop', { asks: true })]), 'cancel');
+    assert.equal(decide([...turn, at(-1000, 'Stop', { waits: true })]), 'cancel');
+    assert.equal(decide([...turn, at(-1000, 'Stop', { background: 2 })]), 'cancel');
+    assert.equal(decide([...turn, at(-1000, 'Stop', {}), at(3000, 'UserPromptSubmit', { promptId: 'p2' })]), 'cancel');
+  });
+
+  test('only a missing status file means the session ended; any other read failure keeps the close waiting', () => {
+    const failing = (code) => () => {
+      throw Object.assign(new Error(code), { code });
+    };
+
+    assert.deepEqual(core.readStatusEvents(failing('ENOENT')), []);
+    assert.equal(core.readStatusEvents(failing('EBUSY')), undefined);
+    assert.equal(core.readStatusEvents(failing('EACCES')), undefined);
+    assert.deepEqual(core.readStatusEvents(() => '{"t":5,"event":"Stop"}\n{"t":6,"ev'), [{ t: 5, event: 'Stop' }]);
+    assert.equal(decide([]), 'close');
+    assert.equal(core.closeDecision({ events: undefined, requestedAt, now: requestedAt }), 'wait');
+  });
+
+  test('a new turn started after the request cancels, even when it has already finished by the next check', () => {
+    const compactedAtNewTurn = [
+      at(-9000, 'SessionStart'),
+      at(1000, 'UserPromptSubmit', { promptId: 'p2' }),
+      at(2000, 'Stop', { promptId: 'p2' }),
+    ];
+
+    assert.equal(decide(compactedAtNewTurn), 'cancel');
+  });
+
+  test('when the hook compacted away a finished Stop before the check, the new prompt cancels: the tab stays open', () => {
+    assert.equal(decide([at(-9000, 'SessionStart'), at(1000, 'UserPromptSubmit', { promptId: 'p2' })]), 'cancel');
+  });
 });

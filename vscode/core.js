@@ -1,4 +1,5 @@
 const path = require('node:path');
+const status = require('./status-core');
 
 const WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const REQUEST_FILE = /^([^/\\]+)\.json$/;
@@ -111,12 +112,19 @@ const activeWorkers = (teamJson) => {
     .map((entry) => entry.name);
 };
 
-const isExactRequest = (request, name) =>
-  request !== null
-  && typeof request === 'object'
-  && !Array.isArray(request)
-  && Object.keys(request).join() === 'name'
-  && request.name === name;
+const REQUEST_ACTIONS = ['open', 'close'];
+
+const requestedAction = (request, name) => {
+  if (request === null || typeof request !== 'object' || Array.isArray(request) || request.name !== name)
+    return undefined;
+
+  const keys = Object.keys(request).sort().join();
+
+  if (keys === 'name')
+    return 'open';
+
+  return keys === 'action,name' && REQUEST_ACTIONS.includes(request.action) ? request.action : undefined;
+};
 
 const validateRequest = ({ fileName, content, openTabs, briefExists }) => {
   const fileMatch = REQUEST_FILE.exec(fileName);
@@ -133,16 +141,55 @@ const validateRequest = ({ fileName, content, openTabs, briefExists }) => {
     return { ok: false, name, incomplete: true, reason: 'The request is not valid JSON.' };
   }
 
-  if (!isExactRequest(request, name))
-    return { ok: false, name, reason: `The request must be exactly {"name": "${name}"}.` };
+  const action = requestedAction(request, name);
+
+  if (!action)
+    return { ok: false, name, reason: `The request must be exactly {"name": "${name}"}, optionally with "action": "open" or "close".` };
+
+  if (action === 'close')
+    return { ok: true, name, action };
 
   if (openTabs.includes(name))
-    return { ok: false, name, reason: `A tab named ${name} is already open.` };
+    return { ok: false, name, action, reason: `A tab named ${name} is already open.` };
 
   if (!briefExists(name))
-    return { ok: false, name, reason: `.coord/workers/${name}/brief.md does not exist.` };
+    return { ok: false, name, action, reason: `.coord/workers/${name}/brief.md does not exist.` };
 
-  return { ok: true, name };
+  return { ok: true, name, action };
+};
+
+const CLOSABLE = new Set(['idle', 'finished']);
+const STILL_RUNNING = new Set(['working', 'stuck', 'permission']);
+
+const turnEndDecision = (stop) => (stop.asks || stop.waits || stop.background > 0 ? 'cancel' : 'close');
+
+const readStatusEvents = (readText) => {
+  try {
+    return status.parseEvents(readText());
+  } catch (error) {
+    return error?.code === 'ENOENT' ? [] : undefined;
+  }
+};
+
+const closeDecision = ({ events, requestedAt, now }) => {
+  if (events === undefined)
+    return 'wait';
+
+  const ordered = [...events].sort((first, second) => first.t - second.t);
+  const boundary = ordered.find((event) => event.t > requestedAt && (event.event === 'Stop' || event.event === 'UserPromptSubmit'));
+
+  if (boundary)
+    return boundary.event === 'Stop' ? turnEndDecision(boundary) : 'cancel';
+
+  if (ordered.length === 0)
+    return 'close';
+
+  const current = status.sessionState({ id: 'close-check', events: ordered, now, stuckMs: Infinity }).status;
+
+  if (CLOSABLE.has(current))
+    return 'close';
+
+  return STILL_RUNNING.has(current) ? 'wait' : 'cancel';
 };
 
 const withExcludeEntry = (excludeText) => {
@@ -197,6 +244,7 @@ module.exports = {
   tabAlreadyOpen,
   withoutFolder,
   activeWorkers,
+  closeDecision,
   coordinatorArgs,
   coordinatorSessionName,
   defaultPluginDir,
@@ -204,6 +252,8 @@ module.exports = {
   isEnabledFolder,
   isWorkerName,
   newWorkerArgs,
+  readStatusEvents,
+  recordedSessionId,
   requestedWorkerArgs,
   resumeWorkerArgs,
   sessionPrefix,

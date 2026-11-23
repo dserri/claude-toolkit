@@ -202,3 +202,17 @@ The coordinator SHALL grant the test slot to one worker at a time, queue other r
 
 - **WHEN** the holder's session has ended, or its status says neither that it is validating nor that it is waiting for the slot
 - **THEN** the coordinator reclaims the slot and grants it to the next in queue
+
+### Requirement: Coordinator closes done workers
+
+When a worker reports done, the coordinator SHALL check its status, set it `done` in the team list, log it and write a close request for it without asking the developer. When a rejection note says the worker is still active, the coordinator SHALL set it back to `active` and leave its tab to the developer.
+
+#### Scenario: Worker reports done
+
+- **WHEN** a worker sends its done message after its approved commit
+- **THEN** the coordinator marks it done and writes `{ "name": "<name>", "action": "close" }` in `requests/<name>.json`
+
+#### Scenario: Close cancelled
+
+- **WHEN** a close request is answered with a note that the worker is still active
+- **THEN** the coordinator sets the worker back to `active` and tells the developer in one line
