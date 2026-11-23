@@ -31,7 +31,7 @@ A user-level hook SHALL record, for every interactive session, the events Sessio
 
 ### Requirement: Status rules
 
-The status SHALL be computed from the session's events: idle after SessionStart; working after UserPromptSubmit, PostToolUse or PostToolUseFailure; waiting for permission after PermissionRequest; waiting for an answer after PreToolUse of `AskUserQuestion`, or after Stop when the last message's final line is `STATUS: QUESTION` or, without a status line, the message ends with a question mark; finished after any other Stop; possibly stuck when working without events for longer than a configurable threshold (default 10 minutes). Events of a turn that has already stopped, or of an earlier turn, SHALL NOT change the status.
+The status SHALL be computed from the session's events: idle after SessionStart; working after UserPromptSubmit, PostToolUse or PostToolUseFailure; waiting for permission after PermissionRequest; waiting for an answer after PreToolUse of `AskUserQuestion`; the turn end status after Stop; possibly stuck when working without events for longer than a configurable threshold (default 15 minutes). Events of a turn that has already stopped, or of an earlier turn, SHALL NOT change the status.
 
 #### Scenario: Out-of-order events
 
@@ -50,7 +50,7 @@ The status SHALL be computed from the session's events: idle after SessionStart;
 
 ### Requirement: Sessions view
 
-The VS Code extension SHALL show a "Claude sessions" view and a status-bar count of sessions waiting for the developer. Each card SHALL show the session name, the status with its colour (red waiting, yellow finished, green working, grey idle, purple possibly stuck), the time in that status, the last line of the last message, the tool asking for permission while waiting for one, and, while working or possibly stuck, the last tool used, labelled "after <tool>" because only finished tool calls are recorded. Cards SHALL be grouped by project folder, each group showing how many of its sessions wait and the colour of its most urgent session; groups SHALL be sorted by their most urgent session, and cards inside a group with waiting sessions first, longest-waiting first.
+The VS Code extension SHALL show a "Claude sessions" view and a status-bar count of sessions waiting for the developer. Each card SHALL show the session name, the status in its colour, the time in that status, the last line of the last message, the tool asking for permission while waiting for one, and, while working or possibly stuck, the last tool used, labelled "after <tool>" because only finished tool calls are recorded. Cards SHALL be grouped by project folder, each group showing how many of its sessions wait and the colour of its most urgent session; groups SHALL be sorted by their most urgent session, and cards inside a group with waiting sessions first, longest-waiting first.
 
 #### Scenario: Developer is needed
 
@@ -397,3 +397,50 @@ When a turn ends while background tasks are running and the agent does not ask t
 
 - **WHEN** the background task finishes and Claude starts a new turn that ends with no running tasks
 - **THEN** the card shows finished
+
+### Requirement: Turn end status
+
+After Stop the status SHALL be waiting for an answer when the last message's final line is `STATUS: QUESTION` or, without a status line, the message ends with a question mark; waiting for the test slot when that final line is `STATUS: WAITING`; and finished otherwise, unless background tasks still run.
+
+#### Scenario: Question line
+
+- **WHEN** a turn ends with the final line `STATUS: QUESTION`
+- **THEN** the session is waiting for an answer
+
+#### Scenario: No status line
+
+- **WHEN** a turn ends without a status line and its message ends with a question mark
+- **THEN** the session is waiting for an answer
+
+#### Scenario: Done line
+
+- **WHEN** a turn ends with `STATUS: DONE` and no background task runs
+- **THEN** the session is finished
+
+### Requirement: Status colours
+
+Each status SHALL have its own colour: red waiting for permission or for an answer, orange possibly stuck, yellow finished, green working, blue working in background, purple waiting for the test slot, grey idle. Warm colours mark sessions that need the developer and cool colours sessions that progress on their own.
+
+#### Scenario: Stuck session
+
+- **WHEN** a working session passes the stuck threshold
+- **THEN** its card is orange
+
+#### Scenario: Queued worker
+
+- **WHEN** a session is waiting for the test slot
+- **THEN** its card is purple
+
+### Requirement: Test slot wait
+
+A session waiting for the test slot SHALL be sorted with working sessions. It SHALL NOT count as waiting for the developer, SHALL NOT become possibly stuck, and SHALL take precedence over background tasks of the same turn. The hook SHALL record the status line with the Stop event and leave the rule to the view.
+
+#### Scenario: Worker queued for the slot
+
+- **WHEN** a worker ends its turn with `STATUS: WAITING` while a background task runs
+- **THEN** its card shows "waiting for the test slot", and the status-bar waiting count does not include it
+
+#### Scenario: Grant arrives
+
+- **WHEN** the coordinator's grant starts a new turn in that worker
+- **THEN** the card shows working again

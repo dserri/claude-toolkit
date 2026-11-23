@@ -97,6 +97,7 @@ test('the worker asks for the test slot before validating and releases it when t
   assert.match(worker, /Run nothing that counts as validation until the coordinator's grant arrives\./);
   assert.match(worker, /As soon as the run ends, passed, failed or abandoned, send the coordinator a message releasing the slot/);
   assert.match(worker, /Never run validation without the grant/);
+  assert.match(worker, /end your turn with the final line `STATUS: WAITING` instead of `STATUS: DONE`/);
 });
 
 test('briefs carry every handoff assignment field, the collab item included', () => {

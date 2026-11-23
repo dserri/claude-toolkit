@@ -111,22 +111,25 @@ test('a new prompt keeps only the first line and the new turn', () => {
   });
 });
 
-test('stop records the last line and whether the agent asks, honouring the STATUS line', () => {
+test('stop records the last line and whether the agent asks or waits, honouring the STATUS line', () => {
   const cases = [
-    ['Here is the plan.\nShall I start?\nSTATUS: DONE', false, 'Shall I start?'],
-    ['Tests pass.\nSTATUS: QUESTION', true, 'Tests pass.'],
-    ['Which branch should I use?', true, 'Which branch should I use?'],
-    ['All done.\n\n', false, 'All done.'],
-    ['', false, ''],
+    ['Here is the plan.\nShall I start?\nSTATUS: DONE', false, false, 'Shall I start?'],
+    ['Tests pass.\nSTATUS: QUESTION', true, false, 'Tests pass.'],
+    ['Asked for the test slot. Shall I wait?\nstatus: waiting', false, true, 'Asked for the test slot. Shall I wait?'],
+    ['Which branch should I use?', true, false, 'Which branch should I use?'],
+    ['Done.\nSTATUS: WAITING now', false, false, 'STATUS: WAITING now'],
+    ['All done.\n\n', false, false, 'All done.'],
+    ['', false, false, ''],
   ];
 
-  for (const [message, asks, last] of cases) {
+  for (const [message, asks, waits, last] of cases) {
     withHome((home) => {
       runQuietly(home, event('Stop', { prompt_id: 'p1', last_assistant_message: message }));
 
       const [stop] = lines(home);
 
       assert.equal(stop.asks, asks, message);
+      assert.equal(stop.waits, waits, message);
       assert.equal(stop.last, last, message);
     });
   }

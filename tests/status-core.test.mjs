@@ -64,6 +64,38 @@ test('a turn ending with running background tasks is working in background, neve
   assert.equal(status.STATUS.background.rank, status.STATUS.working.rank);
 });
 
+test('a turn ending with STATUS: WAITING waits for the test slot in purple, over background tasks, never stuck or counted as waiting', () => {
+  const session = stateOf([at(3600, 'UserPromptSubmit', { promptId: 'p1' }), at(3000, 'Stop', { promptId: 'p1', asks: false, waits: true, background: 1, last: 'Asked for the test slot.' })]);
+
+  assert.equal(session.status, 'slot');
+  assert.equal(session.background, 0);
+  assert.equal(status.cardDescription(session, now), 'waiting for the test slot · 50m');
+  assert.equal(status.STATUS.slot.color, 'charts.purple');
+  assert.equal(status.STATUS.slot.rank, status.STATUS.working.rank);
+  assert.equal(status.waitingCount([session]), 0);
+
+  const granted = stateOf([
+    at(90, 'UserPromptSubmit', { promptId: 'p1' }),
+    at(80, 'Stop', { promptId: 'p1', asks: false, waits: true }),
+    at(20, 'UserPromptSubmit', { promptId: 'p2' }),
+  ]);
+
+  assert.equal(granted.status, 'working');
+});
+
+test('the palette: warm colours need the developer, cool ones progress on their own', () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(status.STATUS).map(([name, look]) => [name, look.color])), {
+    permission: 'charts.red',
+    question: 'charts.red',
+    stuck: 'charts.orange',
+    finished: 'charts.yellow',
+    working: 'charts.green',
+    background: 'charts.blue',
+    slot: 'charts.purple',
+    idle: 'disabledForeground',
+  });
+});
+
 test('a question wins over background tasks, and the wake-up turn after a task finishes ends as finished', () => {
   assert.equal(stateOf([at(60, 'UserPromptSubmit', { promptId: 'p1' }), at(30, 'Stop', { promptId: 'p1', asks: true, background: 1 })]).status, 'question');
 

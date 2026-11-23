@@ -46,13 +46,16 @@ Sessions are named `<project>-coordinator` and `<project>-<worker>` (the project
 
 The "Claude sessions" view (its own icon in the Activity Bar, the same in every window; drag it elsewhere once if you prefer) and the status-bar item show every interactive Claude Code session on this machine, toolkit or not. Clicking the status-bar item (`🔔 2 waiting`) shows the session waiting longest; `Ctrl+Alt+N` ("Toolkit: Next waiting session") cycles through the waiting sessions in urgency order; both reach tabs in other windows like a card click does.
 
+Warm colours mean the session needs you, from most to least urgent; cool colours mean it is progressing on its own, from most to least active.
+
 | Colour | Status | Set by |
 |---|---|---|
 | red | waiting for permission / waiting for your answer | `PermissionRequest`; `AskUserQuestion`, or a turn ending with `STATUS: QUESTION` (coordinator and worker) or a final `?` |
-| purple | possibly stuck | working with no event for `claudeToolkit.stuckMinutes` (default 15; read-only tools such as Read and Grep record no event) |
-| blue | working in background | the turn ended while background tasks (a dev server, a long command) still run; the card shows how many |
+| orange | possibly stuck | working with no event for `claudeToolkit.stuckMinutes` (default 15; read-only tools such as Read and Grep record no event) |
 | yellow | finished, needs review | any other end of turn |
 | green | working | a prompt or a tool result |
+| blue | working in background | the turn ended while background tasks (a dev server, a long command) still run; the card shows how many |
+| purple | waiting for the test slot | a worker's turn ending with `STATUS: WAITING`: it is queued for the coordinator's test slot and resumes on the grant |
 | grey | idle | session started, no prompt yet |
 
 Cards are grouped by project folder (each group shows how many of its sessions wait). Drag sessions within their project, and projects among projects, to arrange the view; your order is kept in every window and wins over urgency, while sessions and projects you never placed follow yours sorted by urgency (longest waiting first). "Move up" / "Move down" in a card's or project's context menu (also Shift+F10 from the keyboard) do the same without dragging. "Toolkit: Reset session order" returns to automatic sorting. Cards show the time in that status, the last tool used ("after Bash"; only finished tool calls are recorded) or the tool asking for permission, and the last line of the last message. Click a card to focus its tab, in any VS Code window: each window lists the session tabs it opened in `~/.agent-status/windows/<pid>.json`, and a click on a session held by another window brings that window to the front (by opening its folder) and asks it, through `~/.agent-status/focus/<pid>.json`, to show the tab. A card's tooltip says where its session runs; a session started by hand outside the toolkit's tabs only gets a message. Hide a card with its eye icon until the session's next event; closing a tab hides its card too. A session whose Claude process has ended (tab, terminal or window closed, crash) disappears from the view, hidden group included; sessions recorded before the hook stored process ids fall back to the 6-hour cleanup. Hidden cards are listed in the collapsed "Hidden" group at the bottom of the view, where the eye button shows one again; hiding is remembered across reloads.

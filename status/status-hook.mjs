@@ -6,7 +6,7 @@ import { text } from 'node:stream/consumers';
 const STALE_HOURS = 6;
 const LAST_LINE_LENGTH = 200;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const STATUS_LINE = /^STATUS:\s*(QUESTION|DONE)\s*$/i;
+const STATUS_LINE = /^STATUS:\s*(QUESTION|DONE|WAITING)\s*$/i;
 
 const statusDir = join(homedir(), '.agent-status');
 const sessionsDir = join(statusDir, 'sessions');
@@ -31,9 +31,11 @@ const describeStop = (message) => {
   const statusMatch = lines.length ? STATUS_LINE.exec(lines.at(-1)) : null;
   const content = statusMatch ? lines.slice(0, -1) : lines;
   const last = content.at(-1) ?? '';
+  const status = statusMatch?.[1].toUpperCase();
 
   return {
-    asks: statusMatch ? statusMatch[1].toUpperCase() === 'QUESTION' : last.endsWith('?'),
+    asks: status ? status === 'QUESTION' : last.endsWith('?'),
+    waits: status === 'WAITING',
     last: last.slice(0, LAST_LINE_LENGTH),
   };
 };

@@ -25,7 +25,7 @@ You own the collab item of your task. When your brief names one and the project 
 
 Validation is memory-heavy, so only one worker in the project validates at a time. A validation run is any command that runs a test suite (`node --test`, `npm test`, `dotnet test` and the like) or a build, and SDD `complete-change.mjs --check` or completion, which run the checks and the review. Reading files or output, Git commands, OpenSpec commands, SDD `--snapshot`, `--template` and `--confirm`, and linting or formatting a single file are not validation runs.
 
-1. Before a validation run, send `<prefix>-coordinator` a message asking for the test slot, write in `status.md` that you are waiting for it, and end your turn. Run nothing that counts as validation until the coordinator's grant arrives.
+1. Before a validation run, send `<prefix>-coordinator` a message asking for the test slot, write in `status.md` that you are waiting for it, and end your turn with the final line `STATUS: WAITING` instead of `STATUS: DONE`, which the session view shows as waiting for the test slot. Run nothing that counts as validation until the coordinator's grant arrives.
 2. When the grant arrives, set `Next:` in `status.md` to say you are validating, then run.
 3. As soon as the run ends, passed, failed or abandoned, send the coordinator a message releasing the slot, before anything else. Ask again for any later run, a correction round included.
 

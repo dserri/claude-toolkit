@@ -1,10 +1,11 @@
 const STATUS = {
   permission: { rank: 0, label: 'waiting for permission', color: 'charts.red' },
   question: { rank: 0, label: 'waiting for your answer', color: 'charts.red' },
-  stuck: { rank: 1, label: 'possibly stuck', color: 'charts.purple' },
+  stuck: { rank: 1, label: 'possibly stuck', color: 'charts.orange' },
   finished: { rank: 2, label: 'finished, needs review', color: 'charts.yellow' },
   working: { rank: 3, label: 'working', color: 'charts.green' },
   background: { rank: 3, label: 'working in background', color: 'charts.blue' },
+  slot: { rank: 3, label: 'waiting for the test slot', color: 'charts.purple' },
   idle: { rank: 4, label: 'idle', color: 'disabledForeground' },
 };
 
@@ -43,6 +44,9 @@ const setStatus = (state, status, t) => {
 const stopStatus = (event) => {
   if (event.asks)
     return 'question';
+
+  if (event.waits)
+    return 'slot';
 
   return event.background > 0 ? 'background' : 'finished';
 };
@@ -101,7 +105,7 @@ const applyEvent = (state, event) => {
     state.closedPrompts.add(event.promptId);
     state.tool = undefined;
     state.last = event.last;
-    state.background = event.asks ? 0 : event.background ?? 0;
+    state.background = event.asks || event.waits ? 0 : event.background ?? 0;
     setStatus(state, stopStatus(event), event.t);
   }
 };
