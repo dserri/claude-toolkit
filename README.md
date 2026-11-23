@@ -7,7 +7,7 @@ Personal Claude Code plugins, laid out as a private plugin marketplace. A proof 
 Two parts, installable separately. **[INSTALL.md](INSTALL.md) is the setup guide** (written so Claude Code can follow it for you).
 
 1. **Claude sessions**: a "Claude sessions" view with the live, colour-coded status of every Claude session on the machine, a status-bar count, `Ctrl+Alt+N` to jump to waiting sessions, click-to-focus across VS Code windows, a `STATUS:` line at the end of every turn, and optionally a plain Claude tab that opens with a folder ("Toolkit: Open Claude here on startup"). Needs only the extension link and the status hooks.
-2. **Coordinator**: open a project and a **coordinator** Claude session starts in an editor tab. It reports the team recap from the collab skill, reads the project board and asks what is next. You tell it the goal; it creates the **worker** sessions the job needs, each in its own named tab with a written brief, and follows them through SendMessage. Workers that still have open work reopen with their conversation the next time you open the project. You can still type in any worker's tab.
+2. **Coordinator**: open a project and a **coordinator** Claude session starts in an editor tab. It reports the team recap from the collab skill, reads the project board and asks what is next. You tell it the goal; it creates the **worker** sessions the job needs, each in its own named tab with a written brief. From then on you talk to each worker in its tab: questions, decisions and approvals stay there. The coordinator keeps the workers aligned (file ownership, sequencing, shared interfaces, cross-area questions), grants the **test slot** so only one worker validates at a time, and closes each worker once its approved commit is made. Workers that still have open work reopen with their conversation the next time you open the project.
 
 | Part | Where |
 |---|---|
@@ -34,8 +34,11 @@ Open the project folder and run "Toolkit: Enable coordinator in this folder". It
 | `workers/<name>/brief.md` | coordinator | the worker's task: objective, collab item, starting state, what it owns, context, work already done, expected output, when to stop and ask |
 | `workers/<name>/status.md` | worker | `State`, `Summary`, `Checks`, `Open`, `Next` |
 | `requests/<name>.json` | coordinator | `{ "name": "<name>" }`: asks the extension to open the worker; rejected requests leave `<name>.rejected.md` |
+| `test-slot.md` | coordinator | `Holder`, `Since`, `Queue`: who holds the test slot, since when, and who waits for it |
 | `log.md` | coordinator | decisions, assignments and outcomes |
 | `sessions/<session name>.id` | start-up hook | each worker's session ID, so its tab resumes exactly its own conversation, also when the coordinator requests a finished worker again |
+
+Validation is memory-heavy, so a worker asks the coordinator for the test slot before any test suite, build or SDD `--check` or completion run, and releases it when the run ends; the coordinator grants one at a time, queues the rest first come first served and reclaims the slot from a worker that ended or stopped validating. Reading files, Git, OpenSpec commands and single-file lint need no slot.
 
 Sessions are named `<project>-coordinator` and `<project>-<worker>` (the project folder name in lowercase, other characters as hyphens); tabs show the short name. Enabled projects need different folder names, or their sessions share names.
 

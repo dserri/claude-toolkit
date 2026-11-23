@@ -48,7 +48,7 @@ test('both agents describe the same board paths', () => {
   for (const name of ['coordinator', 'worker']) {
     const prompt = readAgent(name);
 
-    for (const boardPath of ['team.json', 'requests/', 'sessions/', 'log.md', 'brief.md', 'status.md', '<prefix>-coordinator']) {
+    for (const boardPath of ['team.json', 'requests/', 'sessions/', 'log.md', 'brief.md', 'status.md', 'test-slot.md', '<prefix>-coordinator']) {
       assert.ok(prompt.includes(boardPath), `${name} mentions ${boardPath}`);
     }
   }
@@ -63,9 +63,40 @@ test('the coordinator owns the collab pull through the collab skill and writes n
   const coordinator = readAgent('coordinator');
 
   assert.ok(coordinator.includes('node ~/.claude/skills/collab/scripts/collab.mjs --collab pull --repository <project root>'));
-  assert.match(coordinator, /when the developer gives you a new goal and when a worker reports done/);
+  assert.match(coordinator, /outside the sandbox when the developer gives you a new goal, and relay/);
+  assert.match(coordinator, /Do not run the collab pull for it\./);
   assert.match(coordinator, /You write nothing to the collab store yourself/);
   assert.doesNotMatch(coordinator, /complete-change\.mjs/);
+});
+
+test('the coordinator sets up, aligns, arbitrates the test slot and closes workers without relaying', () => {
+  const coordinator = readAgent('coordinator');
+
+  assert.match(coordinator, /The developer talks to each worker directly in its own tab; you do not relay between them\./);
+  assert.match(coordinator, /point them to the worker's tab/);
+  assert.match(coordinator, /^- `test-slot\.md`: .*`Holder: <name> \| none`, `Since: <ISO time> \| -` and `Queue: <name>, <name> \| none`/m);
+  for (const rule of ['**Request, slot free**', '**Request, slot held**', '**Release**', '**Holder gone**'])
+    assert.ok(coordinator.includes(rule), rule);
+  assert.match(coordinator, /Queue first come first served\. Ask the developer only to set the order/);
+});
+
+test('the worker talks to the developer and messages the coordinator only for done, cross-area, scope and the test slot', () => {
+  const worker = readAgent('worker');
+  const messages = /## Messages to the coordinator\n([\s\S]*?)\n\nNothing else/.exec(worker)[1];
+
+  assert.match(worker, /The developer is your primary contact/);
+  assert.deepEqual([...messages.matchAll(/^- \*\*([^*]+)\*\*:/gm)].map((match) => match[1]), ['Done', 'Cross-area', 'Scope change', 'Test slot']);
+  assert.match(worker, /Set `State: done` only when the task is complete and its commit has been made with the developer's approval\./);
+});
+
+test('the worker asks for the test slot before validating and releases it when the run ends', () => {
+  const worker = readAgent('worker');
+
+  assert.match(worker, /SDD `complete-change\.mjs --check` or completion/);
+  assert.match(worker, /SDD `--snapshot`, `--template` and `--confirm`, and linting or formatting a single file are not validation runs/);
+  assert.match(worker, /Run nothing that counts as validation until the coordinator's grant arrives\./);
+  assert.match(worker, /As soon as the run ends, passed, failed or abandoned, send the coordinator a message releasing the slot/);
+  assert.match(worker, /Never run validation without the grant/);
 });
 
 test('briefs carry every handoff assignment field, the collab item included', () => {
