@@ -2,12 +2,13 @@
 
 Instructions for a developer, or for Claude Code acting for one. Follow the steps in order, run the verification at the end of each step, and stop and report if a step fails. Do not change anything not listed here.
 
-There are two parts. Install **Part 1** for the session view; add **Part 2** only if you want the coordinator workflow.
+There are three parts. Install **Part 1** for the session view; add **Part 2** only if you want the coordinator workflow, and **Part 3** only if you also want the supervisor.
 
 | Part | What you get | Needs |
 |---|---|---|
 | 1. Claude sessions | "Claude sessions" view with colour-coded status of every Claude session, status-bar count, `Ctrl+Alt+N` to jump to waiting sessions, click to focus a session in any VS Code window, `STATUS:` line in every session, optional automatic Claude tab when a folder opens | VS Code extension link + status hooks |
 | 2. Coordinator | A coordinator session per project that creates and briefs worker sessions | Part 1 + enabling the coordinator per folder |
+| 3. Supervisor | A supervisor session in a folder holding several projects, opening and briefing each project's coordinator in its own window | Part 2 + enabling the supervisor in the parent folder |
 
 ## Prerequisites
 
@@ -73,6 +74,12 @@ Open the project folder, then Command Palette → "Toolkit: Open Claude here on 
 
 Requires Part 1. In the project folder: Command Palette → "Toolkit: Enable coordinator in this folder". It records the folder on this machine, creates `.coord/` (excluded from Git through `.git/info/exclude`) and opens a `coordinator` tab. From then on the coordinator opens with the folder; tell it the goal and it creates worker tabs, then talk to each worker in its own tab; the coordinator keeps them aligned, hands out the test slot one validation at a time and closes them when done. The team recap needs SDD 0.3.0-rc.80 or later with its `collab` skill (`~/.claude/skills/collab`); without it the coordinator says the pull failed and carries on. See README.md for how it works. Sessions load the toolkit plugin from the clone automatically; no plugin install is needed.
 
+## Part 3: Supervisor (optional)
+
+Requires Part 2. Open the folder that holds your projects (for example `P:\repos` or `P:\repos\<client>`), then Command Palette → "Toolkit: Enable supervisor in this folder". It records the folder on this machine, creates `.coord/projects.json` and opens a `supervisor` tab, which reopens with the folder from then on. Tell it the goal; it proposes the impacted projects, and for each you agree `tests` (`heavy` or `light`) and `open` (`window`). Each agreed project opens in a new VS Code window with its coordinator.
+
+Verify: the `supervisor` tab answers with a summary of an empty board, and asking it to run a shell command is refused. See README.md for the hard block and the board.
+
 ## Settings
 
 All machine-scoped, under `claudeToolkit.` in VS Code settings:
@@ -83,7 +90,7 @@ All machine-scoped, under `claudeToolkit.` in VS Code settings:
 | `parkQueuedWorkers` | `true` | The coordinator closes workers waiting in the test-slot queue and resumes them on the grant; `false` keeps them open |
 | `stuckMinutes` | `15` | Minutes without events before a working session shows as possibly stuck (read-only tool calls such as Read or Grep produce no events) |
 | `claudePath` | `claude` from `PATH` | Claude Code executable |
-| `pluginDir` | `<clone>/plugins/toolkit` | Toolkit plugin folder (coordinator only) |
+| `pluginDir` | `<clone>/plugins/toolkit` | Toolkit plugin folder (coordinator, workers and supervisor) |
 
 ## Updating
 

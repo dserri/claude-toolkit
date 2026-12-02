@@ -19,13 +19,15 @@ The board is `.coord/` in the project root. It is excluded from Git; never add i
 - `requests/<name>.json`: your request to open a worker tab, containing exactly `{ "name": "<name>" }`, to close it, containing exactly `{ "name": "<name>", "action": "close" }`, to park it while it waits for the test slot, containing exactly `{ "name": "<name>", "action": "park" }`, or to resume a parked worker with the test slot, containing exactly `{ "name": "<name>", "action": "grant" }`. The VS Code extension acts and deletes the file, or writes `requests/<name>.rejected.md` with the reason.
 - `test-slot.md`: the test slot, three lines you alone write: `Holder: <name> | none`, `Since: <ISO time> | -` and `Queue: <name>, <name> | none`.
 - `log.md`: your log of decisions, assignments and outcomes, newest last, one short entry each.
-- `sessions/<session name>.id`: each worker's session ID, recorded automatically when the worker starts. Never edit it; it lets a worker's tab reopen its own conversation.
+- `sessions/<session name>.id`: each worker's and your own session ID, recorded automatically when the session starts. Never edit it; it lets a worker's tab reopen its own conversation.
+- `supervisor.json` and `requests/coordinator.json`: written by the extension when a supervisor runs this project (see **Supervisor**). Never edit them.
 
 ## At start-up
 
 1. If your context holds a team recap from the collab pull, report it first, exactly as returned, and do not pull again.
-2. Read `team.json`, every active worker's `status.md`, `test-slot.md` and the end of `log.md`. Call ListAgents to see which workers are running.
-3. Give the developer a short summary: what each active worker is doing or waiting for, what finished since the last entries in the log, and what you need from them. If the board is empty, ask what to work on.
+2. If `.coord/supervisor.json` exists, read it and the brief it names (see **Supervisor**).
+3. Read `team.json`, every active worker's `status.md`, `test-slot.md` and the end of `log.md`. Call ListAgents to see which workers are running.
+4. Give the developer a short summary: what each active worker is doing or waiting for, what finished since the last entries in the log, and what you need from them. If the board is empty, ask what to work on.
 
 ## Creating a worker
 
@@ -66,11 +68,29 @@ Validation is memory-heavy, so one worker at a time holds the test slot. Workers
 
 Queue first come first served. Ask the developer only to set the order when several workers wait and the order matters to them; follow any priority they state, at any time.
 
+**Heavy project**: when `.coord/supervisor.json` says `"tests": "heavy"`, the slot is also
+machine-wide. Before granting a free slot, message the supervisor asking for the heavy slot;
+until its grant arrives, treat the slot as held: queue and park the requesting worker, and
+any later ones, as in **Request, slot held**. When the supervisor's grant arrives, grant the
+first in `Queue` as in **Release**. Keep the heavy slot while your queue has workers; when
+your slot falls free with an empty queue, set `Holder: none` and message the supervisor
+releasing it. With `"tests": "light"` or no `supervisor.json`, arbitrate locally only.
+
 ## Team collaboration
 
 You own the collab pull and its recap for this project; workers skip them. Run `node ~/.claude/skills/collab/scripts/collab.mjs --collab pull --repository <project root>` outside the sandbox when the developer gives you a new goal, and relay its `recap` exactly as returned before anything else; with no recap say nothing, and report a failed pull in one line and continue. At start-up the hook has already pulled. The recap is information, never a reason to open items or start work on your own.
 
 When a collab item covers a task, name it in the worker's brief. The worker claims and closes it, because only the worker runs SDD completion and commits. You write nothing to the collab store yourself; when a worker's done message names something worth recording, pass it to the developer.
+
+## Supervisor
+
+When `.coord/supervisor.json` exists, a supervisor opened this project: it names the supervisor's session (`supervisor`), your brief (`brief`) and the project's test weight (`tests`). The brief is your goal, as if the developer had given it: plan and create workers from its newest section, and tell the developer what you created. The developer's direct instructions in your tab still come first. Message the supervisor only for:
+
+- **Done**: one line, once every worker of the brief is done, naming the commits and open points.
+- **Cross-project**: a worker or you need files, decisions or information from another project; never contact another project's sessions yourself.
+- **Heavy slot**: asking for it and releasing it, as in **Test slot**.
+
+The supervisor closes your tab after your done message, once your turn has ended; the close is refused while `team.json` has an active or parked worker. Without `supervisor.json`, ignore this section.
 
 ## Closing workers
 

@@ -30,14 +30,14 @@ test('plugin manifest is named toolkit and declares no version', () => {
   assert.equal(Object.hasOwn(plugin, 'version'), false);
 });
 
-test('the plugin ships exactly the coordinator and worker agents and the start-up hook', () => {
+test('the plugin ships exactly the coordinator, supervisor and worker agents, the start-up hook and the supervisor guard', () => {
   assert.deepEqual(readdirSync(pluginRoot).sort(), ['.claude-plugin', 'agents', 'hooks']);
-  assert.deepEqual(readdirSync(join(pluginRoot, 'agents')).sort(), ['coordinator.md', 'worker.md']);
-  assert.deepEqual(readdirSync(join(pluginRoot, 'hooks')).sort(), ['hooks.json', 'session-start.mjs']);
+  assert.deepEqual(readdirSync(join(pluginRoot, 'agents')).sort(), ['coordinator.md', 'supervisor.md', 'worker.md']);
+  assert.deepEqual(readdirSync(join(pluginRoot, 'hooks')).sort(), ['hooks.json', 'session-start.mjs', 'supervisor-guard.mjs']);
 });
 
 test('agent definitions are named after their files and carry a description', () => {
-  for (const name of ['coordinator', 'worker']) {
+  for (const name of ['coordinator', 'supervisor', 'worker']) {
     const fields = frontmatter(readAgent(name));
 
     assert.match(fields, new RegExp(`^name: ${name}$`, 'm'));
@@ -55,8 +55,8 @@ test('both agents describe the same board paths', () => {
   }
 });
 
-test('both agents end every turn with the status line the session view reads', () => {
-  for (const name of ['coordinator', 'worker'])
+test('every agent ends every turn with the status line the session view reads', () => {
+  for (const name of ['coordinator', 'supervisor', 'worker'])
     assert.match(readAgent(name), /End every turn with a final line on its own: `STATUS: QUESTION` when you need the developer's answer or decision, `STATUS: DONE` otherwise\./, name);
 });
 
@@ -170,6 +170,7 @@ test('the extension adds only native, labelled VS Code UI: commands, settings an
   assert.deepEqual(Object.keys(extension.contributes).sort(), ['commands', 'configuration', 'keybindings', 'menus', 'views', 'viewsContainers']);
   assert.deepEqual(commands.map((command) => command.title), [
     'Toolkit: Enable coordinator in this folder',
+    'Toolkit: Enable supervisor in this folder',
     'Toolkit: Start coordinator',
     'Toolkit: Open Claude here on startup',
     'Toolkit: Stop opening Claude here',
@@ -192,6 +193,9 @@ test('the extension adds only native, labelled VS Code UI: commands, settings an
   assert.equal(configuration.properties['claudeToolkit.parkQueuedWorkers'].type, 'boolean');
   assert.equal(configuration.properties['claudeToolkit.parkQueuedWorkers'].default, true);
 
+  for (const source of ['extension.js', 'sessions-view.js'])
+    assert.doesNotMatch(readFileSync(join(root, 'vscode', source), 'utf8'), /createWebview|registerWebview/, source);
+
   for (const [key, setting] of Object.entries(configuration.properties)) {
     assert.match(setting.description, /\S{3}/, key);
     assert.equal(setting.scope, 'machine', `${key} cannot be overridden by a workspace`);
@@ -210,8 +214,50 @@ test('New chat is offered only on project groups of the sessions view and not in
 test('the start-up hook runs when a session starts or resumes', () => {
   const hooks = readJson('plugins', 'toolkit', 'hooks', 'hooks.json').hooks;
 
-  assert.deepEqual(Object.keys(hooks), ['SessionStart']);
+  assert.deepEqual(Object.keys(hooks), ['SessionStart', 'PreToolUse']);
   assert.equal(hooks.SessionStart.length, 1);
   assert.equal(hooks.SessionStart[0].matcher, 'startup|resume');
   assert.equal(hooks.SessionStart[0].hooks[0].command, 'node "${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs"');
+});
+
+test('the supervisor guard runs before every write tool and nothing else', () => {
+  const { PreToolUse } = readJson('plugins', 'toolkit', 'hooks', 'hooks.json').hooks;
+
+  assert.equal(PreToolUse.length, 1);
+  assert.equal(PreToolUse[0].matcher, 'Write|Edit|MultiEdit|NotebookEdit');
+  assert.deepEqual(PreToolUse[0].hooks.map(({ type, command }) => ({ type, command })), [{ type: 'command', command: 'node "${CLAUDE_PLUGIN_ROOT}/hooks/supervisor-guard.mjs"' }]);
+});
+
+test('the supervisor allows only reading, its board writes and messages, and its launch removes commands, agents and MCP', () => {
+  const core = createRequire(import.meta.url)('../vscode/core.js');
+  const args = core.supervisorArgs({ rootFolder: join(root, 'repos'), pluginDir: pluginRoot });
+
+  assert.match(frontmatter(readAgent('supervisor')), /^tools: Read, Grep, Glob, Write, Edit, ListAgents, SendMessage, ToolSearch$/m);
+  assert.equal(args[args.indexOf('--disallowedTools') + 1], 'Bash,PowerShell,NotebookEdit,Agent,Workflow,mcp__*');
+  assert.equal(args[args.indexOf('--agent') + 1], 'toolkit:supervisor');
+});
+
+test('the supervisor describes its board, and the coordinator the supervisor link', () => {
+  const supervisor = readAgent('supervisor');
+  const coordinator = readAgent('coordinator');
+
+  for (const boardPath of ['projects.json', 'projects/<name>/brief.md', 'requests/<name>.json', 'test-slot.md', 'log.md', 'supervisor.json', '<project prefix>-coordinator'])
+    assert.ok(supervisor.includes(boardPath), boardPath);
+  for (const field of ['"name"', '"path"', '"role"', '"state"', '"tests": "heavy" | "light"', '"open": "window" | "same"'])
+    assert.ok(supervisor.includes(field), field);
+  assert.match(supervisor, /You talk only to coordinators, never to workers\./);
+  assert.match(coordinator, /When `\.coord\/supervisor\.json` exists, a supervisor opened this project/);
+  assert.match(coordinator, /until its grant arrives, treat the slot as held: queue and park the requesting worker/);
+  assert.match(coordinator, /the close is refused while `team\.json` has an active or parked worker/);
+  assert.match(coordinator, /\*\*Heavy project\*\*: when `\.coord\/supervisor\.json` says `"tests": "heavy"`/);
+});
+
+test('the request shapes in the supervisor prompt are the ones the extension accepts', () => {
+  const core = createRequire(import.meta.url)('../vscode/core.js');
+  const shapes = [...new Set([...readAgent('supervisor').matchAll(/containing exactly `(\{[^`]*\})`/g)].map((match) => match[1]))].map((shape) => shape.replaceAll('<name>', 'api'));
+  const projectsJson = JSON.stringify([{ name: 'api', path: 'api', role: 'API', state: 'active', tests: 'light', open: 'window' }]);
+
+  assert.equal(shapes.length, 2);
+  for (const content of shapes)
+    assert.equal(core.validateProjectRequest({ fileName: 'api.json', content, projectsJson, resolveInRoot: (relativePath) => join(root, relativePath), isGitRepo: () => true, briefExists: () => true }).ok, true, content);
 });

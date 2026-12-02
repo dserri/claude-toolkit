@@ -10,7 +10,7 @@ const PULL_TIMEOUT_MS = 60_000;
 const SESSION_NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const recordWorkerSession = ({ cwd, session_title: sessionName, session_id: sessionId }) => {
+const recordSession = ({ cwd, session_title: sessionName, session_id: sessionId }) => {
   const coordDir = join(cwd, '.coord');
   const recordable = existsSync(coordDir) && SESSION_NAME.test(sessionName ?? '') && SESSION_ID.test(sessionId ?? '');
 
@@ -66,8 +66,8 @@ const readInput = async () => {
 
 const input = await readInput();
 
-if (input.agent_type === WORKER_AGENT)
-  recordWorkerSession(input);
+if (input.agent_type === WORKER_AGENT || input.agent_type === COORDINATOR_AGENT)
+  recordSession(input);
 
 if (input.agent_type === COORDINATOR_AGENT && input.source === 'startup') {
   const additionalContext = await pullTeam(input.cwd);

@@ -1,12 +1,21 @@
+const fs = require('node:fs');
 const path = require('node:path');
 const status = require('./status-core');
 
 const REQUEST_FILE = /^([^/\\]+)\.json$/;
 const COORDINATOR_TAB = 'coordinator';
 const PLAIN_TAB = 'claude';
+const SUPERVISOR_TAB = 'supervisor';
 const GRANT_PROMPT = 'The coordinator granted you the test slot while your session was parked: check that .coord/test-slot.md names you as Holder, then continue the validation you were waiting for.';
 const COORDINATOR_PROMPT = 'Start-up: report the team recap if one is in your context, then read the board in .coord/ and summarize the open work and what you need from me.';
-const EXCLUDE_ENTRY = '.coord/';
+const SUPERVISOR_PROMPT = 'Start-up: read the board in .coord/ and summarize the projects, their state and what you need from me.';
+const SUPERVISOR_DISALLOWED_TOOLS = 'Bash,PowerShell,NotebookEdit,Agent,Workflow,mcp__*';
+const TEST_WEIGHTS = ['heavy', 'light'];
+const OPEN_MODES = ['window', 'same'];
+const DEFAULT_OPEN_MODE = 'window';
+const MAX_PROJECT_DEPTH = 2;
+const BOARD_DIR = '.coord';
+const EXCLUDE_ENTRY = `${BOARD_DIR}/`;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PREFIX_LENGTH = 50;
 const FIRST_COLUMN = 1;
@@ -91,7 +100,10 @@ const restoreChatArgs = ({ projectFolder, name, sessionId }) => {
 
 const tabAlreadyOpen = ({ tracked, openTerminals, name, openNames }) => (tracked !== undefined && openTerminals.includes(tracked)) || openNames.includes(name);
 
-const startMode = ({ coordinatorEnabled, plainEnabled }) => {
+const startMode = ({ supervisorEnabled, coordinatorEnabled, plainEnabled }) => {
+  if (supervisorEnabled)
+    return 'supervisor';
+
   if (coordinatorEnabled)
     return 'coordinator';
 
@@ -105,6 +117,16 @@ const coordinatorArgs = ({ projectFolder, pluginDir }) => [
   '--agent', 'toolkit:coordinator',
   '--name', coordinatorSessionName(projectFolder),
   COORDINATOR_PROMPT,
+];
+
+const supervisorSessionName = (rootFolder) => `${sessionPrefix(rootFolder)}-supervisor`;
+
+const supervisorArgs = ({ rootFolder, pluginDir }) => [
+  ...commonArgs(pluginDir),
+  '--agent', 'toolkit:supervisor',
+  '--disallowedTools', SUPERVISOR_DISALLOWED_TOOLS,
+  '--name', supervisorSessionName(rootFolder),
+  SUPERVISOR_PROMPT,
 ];
 
 const newWorkerArgs = ({ projectFolder, pluginDir, name }) => [
@@ -217,9 +239,10 @@ const resumeRequestWorker = ({ request, parked }) => {
   return isWorkerName(worker) && Array.isArray(parked) && parked.some((entry) => entry.name === worker) ? worker : undefined;
 };
 
-const REQUEST_ACTIONS = ['open', 'close', 'park', 'grant'];
+const WORKER_ACTIONS = ['open', 'close', 'park', 'grant'];
+const OPEN_CLOSE_ACTIONS = ['open', 'close'];
 
-const requestedAction = (request, name) => {
+const requestedAction = (request, name, actions) => {
   if (request === null || typeof request !== 'object' || Array.isArray(request) || request.name !== name)
     return undefined;
 
@@ -228,16 +251,16 @@ const requestedAction = (request, name) => {
   if (keys === 'name')
     return 'open';
 
-  return keys === 'action,name' && REQUEST_ACTIONS.includes(request.action) ? request.action : undefined;
+  return keys === 'action,name' && actions.includes(request.action) ? request.action : undefined;
 };
 
-const validateRequest = ({ fileName, content, openTabs, briefExists, sessionRecorded, parkingEnabled = true }) => {
-  const fileMatch = REQUEST_FILE.exec(fileName);
+const quotedChoices = (actions) => {
+  const quoted = actions.map((action) => `"${action}"`);
 
-  if (!fileMatch || !isWorkerName(fileMatch[1]))
-    return { ok: false, reason: `The request file name ${JSON.stringify(fileName)} is not <name>.json with a valid worker name.` };
+  return `${quoted.slice(0, -1).join(', ')} or ${quoted.at(-1)}`;
+};
 
-  const name = fileMatch[1];
+const parseRequest = (content, name, actions) => {
   let request;
 
   try {
@@ -246,10 +269,30 @@ const validateRequest = ({ fileName, content, openTabs, briefExists, sessionReco
     return { ok: false, name, incomplete: true, reason: 'The request is not valid JSON.' };
   }
 
-  const action = requestedAction(request, name);
+  const action = requestedAction(request, name, actions);
 
   if (!action)
-    return { ok: false, name, reason: `The request must be exactly {"name": "${name}"}, optionally with "action": "open", "close", "park" or "grant".` };
+    return { ok: false, name, reason: `The request must be exactly {"name": "${name}"}, optionally with "action": ${quotedChoices(actions)}.` };
+
+  return { ok: true, name, action };
+};
+
+const validateRequest = ({ fileName, content, openTabs, briefExists, sessionRecorded, parkingEnabled = true }) => {
+  const fileMatch = REQUEST_FILE.exec(fileName);
+  const name = fileMatch?.[1];
+
+  if (name === COORDINATOR_TAB)
+    return parseRequest(content, name, OPEN_CLOSE_ACTIONS);
+
+  if (!fileMatch || !isWorkerName(name))
+    return { ok: false, reason: `The request file name ${JSON.stringify(fileName)} is not <name>.json with a valid worker name.` };
+
+  const parsed = parseRequest(content, name, WORKER_ACTIONS);
+
+  if (!parsed.ok)
+    return parsed;
+
+  const { action } = parsed;
 
   if (action === 'close')
     return { ok: true, name, action };
@@ -271,6 +314,127 @@ const validateRequest = ({ fileName, content, openTabs, briefExists, sessionReco
 
   return { ok: true, name, action };
 };
+
+const isBoardSegment = (segment) => segment.toLowerCase() === BOARD_DIR;
+
+const projectPathSegments = (projectPath) => {
+  if (typeof projectPath !== 'string' || /^[\\/]/.test(projectPath))
+    return undefined;
+
+  const segments = projectPath.split(/[\\/]/);
+  const safe = segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..' && !segment.includes(':'));
+
+  return safe && segments.length <= MAX_PROJECT_DEPTH && !isBoardSegment(segments[0]) ? segments : undefined;
+};
+
+const resolveInRoot = (root, relativePath) => {
+  const folder = path.resolve(root, relativePath);
+
+  if (!fs.existsSync(folder) || !fs.statSync(folder).isDirectory())
+    return undefined;
+
+  const realFolder = fs.realpathSync.native(folder);
+  const fromRoot = path.relative(fs.realpathSync.native(root), realFolder);
+  const inside = fromRoot !== '' && !fromRoot.startsWith('..') && !path.isAbsolute(fromRoot);
+
+  return inside && !isBoardSegment(fromRoot.split(path.sep)[0]) ? realFolder : undefined;
+};
+
+const coordinatorCloseDecision = ({ atStartup, teamJson }) => {
+  if (atStartup)
+    return 'discard';
+
+  let team;
+
+  try {
+    team = parseTeam(teamJson ?? '[]');
+  } catch {
+    return 'unreadable';
+  }
+
+  return workersInState(team, 'active').length > 0 || workersInState(team, 'parked').length > 0 ? 'busy' : 'close';
+};
+
+const projectEntryProblem = (entry) => {
+  if (!projectPathSegments(entry.path))
+    return `its path ${JSON.stringify(entry.path)} must be a relative folder one or two levels below the root, without ".." and outside .coord.`;
+
+  if (!TEST_WEIGHTS.includes(entry.tests))
+    return 'its "tests" must be "heavy" or "light".';
+
+  const open = entry.open ?? DEFAULT_OPEN_MODE;
+
+  if (!OPEN_MODES.includes(open))
+    return 'its "open" must be "window" or "same".';
+
+  return open === 'same' ? 'same-window projects ("open": "same") are not supported yet; use "window".' : undefined;
+};
+
+const findProject = (projectsJson, name) => {
+  let projects;
+
+  try {
+    projects = JSON.parse(projectsJson);
+  } catch {
+    return { problem: 'projects.json is not valid JSON.' };
+  }
+
+  if (!Array.isArray(projects))
+    return { problem: 'projects.json must be a JSON array.' };
+
+  const matches = projects.filter((entry) => entry?.name === name);
+
+  if (matches.length !== 1)
+    return { problem: matches.length === 0 ? `projects.json has no project named ${name}.` : `projects.json names ${name} more than once.` };
+
+  return { entry: matches[0] };
+};
+
+const validateProjectRequest = ({ fileName, content, projectsJson, resolveInRoot, isGitRepo, briefExists }) => {
+  const fileMatch = REQUEST_FILE.exec(fileName);
+  const name = fileMatch?.[1];
+
+  if (!fileMatch || !status.SESSION_NAME_PART.test(name))
+    return { ok: false, reason: `The request file name ${JSON.stringify(fileName)} is not <name>.json with a valid project name.` };
+
+  const parsed = parseRequest(content, name, OPEN_CLOSE_ACTIONS);
+
+  if (!parsed.ok)
+    return parsed;
+
+  const { entry, problem } = findProject(projectsJson, name);
+
+  if (problem)
+    return { ok: false, name, reason: problem };
+
+  const entryProblem = projectEntryProblem(entry);
+
+  if (entryProblem)
+    return { ok: false, name, reason: `Project ${name}: ${entryProblem}` };
+
+  const folder = resolveInRoot(entry.path);
+
+  if (folder === undefined)
+    return { ok: false, name, reason: `Project ${name}: ${entry.path} is not a folder inside the root.` };
+
+  if (!isGitRepo(folder))
+    return { ok: false, name, reason: `Project ${name}: ${entry.path} is not a git repository.` };
+
+  if (parsed.action === 'open' && !briefExists(name))
+    return { ok: false, name, reason: `.coord/projects/${name}/brief.md does not exist.` };
+
+  return { ok: true, name, action: parsed.action, project: { name, path: entry.path, tests: entry.tests, open: entry.open ?? DEFAULT_OPEN_MODE, folder } };
+};
+
+const supervisorLink = ({ projectName, rootFolder, briefPath, tests }) => ({
+  project: projectName,
+  supervisor: supervisorSessionName(rootFolder),
+  root: rootFolder,
+  brief: briefPath,
+  tests,
+});
+
+const coordinatorRequest = (action) => JSON.stringify(action === 'close' ? { name: COORDINATOR_TAB, action } : { name: COORDINATOR_TAB });
 
 const CLOSABLE = { close: new Set(['idle', 'finished']), park: new Set(['idle', 'slot']) };
 const STILL_RUNNING = new Set(['working', 'stuck', 'permission']);
@@ -334,7 +498,7 @@ const withEnabledFolder = (enabledFolders, folder) => {
 const isEnabledFolder = (enabledFolders, folder) => enabledFolders.includes(folderKey(folder));
 
 const tabLocation = (role, layout) => {
-  if (role === 'coordinator' || role === 'plain')
+  if (role === 'coordinator' || role === 'plain' || role === 'supervisor')
     return { viewColumn: FIRST_COLUMN, preserveFocus: false };
 
   return { viewColumn: layout === 'tabs' ? FIRST_COLUMN : SECOND_COLUMN, preserveFocus: true };
@@ -352,10 +516,18 @@ const terminalOptions = ({ name, claudePath, args, folder, role, layout }) => ({
 module.exports = {
   COORDINATOR_TAB,
   PLAIN_TAB,
+  SUPERVISOR_TAB,
+  coordinatorCloseDecision,
+  coordinatorRequest,
   isChatName,
   keptChats,
   newChatTab,
+  supervisorArgs,
+  supervisorLink,
+  supervisorSessionName,
+  validateProjectRequest,
   plainArgs,
+  resolveInRoot,
   restoreChatArgs,
   withChat,
   withChatSession,

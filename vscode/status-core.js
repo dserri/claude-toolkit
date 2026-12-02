@@ -12,12 +12,12 @@ const STATUS = {
 };
 
 const WAITING = new Set(['permission', 'question']);
-const WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const SESSION_NAME_PART = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const CHAT_NAME = /^claude(-\d+)?$/;
 
 const isChatName = (name) => typeof name === 'string' && CHAT_NAME.test(name);
 
-const isWorkerName = (name) => typeof name === 'string' && WORKER_NAME.test(name) && name !== 'coordinator' && !isChatName(name);
+const isWorkerName = (name) => typeof name === 'string' && SESSION_NAME_PART.test(name) && name !== 'coordinator' && name !== 'supervisor' && !isChatName(name);
 
 const parseEvents = (text) => text
   .split('\n')
@@ -436,6 +436,7 @@ const locationLabel = (location) => {
 };
 
 module.exports = {
+  SESSION_NAME_PART,
   STATUS,
   byUrgency,
   cardDescription,

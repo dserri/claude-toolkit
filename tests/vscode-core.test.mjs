@@ -1,5 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import core from '../vscode/core.js';
 
@@ -125,7 +127,7 @@ test('hostile or malformed requests are rejected with a reason', () => {
     [{ fileName: '..json' }, /not <name>.json/],
     [{ fileName: 'a b.json' }, /not <name>.json/],
     [{ fileName: 'tester.txt' }, /not <name>.json/],
-    [{ fileName: 'coordinator.json', content: '{"name":"coordinator"}' }, /not <name>.json/],
+    [{ fileName: 'supervisor.json', content: '{"name":"supervisor"}' }, /not <name>.json/],
     [{ fileName: 'x;calc.json', content: '{"name":"x;calc"}' }, /not <name>.json/],
     [{ content: 'nope' }, /not valid JSON/],
     [{ content: '{"name":"other"}' }, /exactly/],
@@ -325,4 +327,102 @@ test('the slot holder is read from test-slot.md as a session name, or null', () 
   assert.equal(holder('Holder: tester\r\nSince: -\r\nQueue: none\r\n'), 'rehlko-portal-tester');
   for (const slotText of [undefined, '', 'Holder: none\nSince: -\nQueue: none\n', 'Holder:\nSince: -\n', 'Holder: Tester\n', 'Holder: ../x\n', 'Holder: coordinator\n', 'Queue: tester\n'])
     assert.equal(holder(slotText), null, JSON.stringify(slotText));
+});
+
+describe('supervisor', () => {
+  const root = join('P:', 'repos');
+  const entry = { name: 'api', path: 'api', role: 'API', state: 'active', tests: 'light', open: 'window' };
+  const validateProject = (overrides = {}, entryOverrides = {}) => core.validateProjectRequest({
+    fileName: 'api.json',
+    content: '{"name":"api"}',
+    projectsJson: JSON.stringify([{ ...entry, ...entryOverrides }]),
+    resolveInRoot: (relativePath) => join(root, relativePath),
+    isGitRepo: () => true,
+    briefExists: () => true,
+    ...overrides,
+  });
+
+  test('the supervisor tab opens in the first column and takes focus, whatever the layout', () => {
+    for (const layout of ['beside', 'tabs'])
+      assert.deepEqual(core.terminalOptions({ name: 'supervisor', claudePath: 'claude', args: [], folder: root, role: 'supervisor', layout }).location, { viewColumn: 1, preserveFocus: false });
+  });
+
+  test('a valid open request returns the project with its resolved folder', () => {
+    assert.deepEqual(validateProject(), { ok: true, name: 'api', action: 'open', project: { name: 'api', path: 'api', tests: 'light', open: 'window', folder: join(root, 'api') } });
+  });
+
+  test('a two-level path with backslashes is accepted', () => {
+    assert.equal(validateProject({}, { path: 'client\\api' }).project.folder, join(root, 'client\\api'));
+    assert.equal(validateProject({}, { path: 'a\\b\\c' }).ok, false);
+  });
+
+  test('drive-relative, stream and dot segments are rejected before the file system is asked', () => {
+    for (const badPath of ['C:api', 'api:stream', './api', 'api/.', 'a/b/c', '', 7]) {
+      let asked = false;
+      const result = validateProject({ resolveInRoot: () => { asked = true; return root; } }, { path: badPath });
+
+      assert.equal(result.ok, false, String(badPath));
+      assert.match(result.reason, /relative folder one or two levels below the root/, String(badPath));
+      assert.equal(asked, false, String(badPath));
+    }
+  });
+
+  test('a projects.json that is not an array is rejected with its reason', () => {
+    assert.equal(validateProject({ projectsJson: '{}' }).reason, 'projects.json must be a JSON array.');
+    assert.equal(validateProject({ projectsJson: 'nope' }).reason, 'projects.json is not valid JSON.');
+  });
+
+  test('the forwarded coordinator requests are accepted by a project window', () => {
+    for (const action of ['open', 'close'])
+      assert.deepEqual(core.validateRequest({ fileName: 'coordinator.json', content: core.coordinatorRequest(action), openTabs: [], briefExists: () => false }), { ok: true, name: 'coordinator', action });
+  });
+
+  test('a supervisor link names the brief the coordinator reads', () => {
+    assert.deepEqual(core.supervisorLink({ projectName: 'api', rootFolder: root, briefPath: join(root, '.coord', 'projects', 'api', 'brief.md'), tests: 'heavy' }), {
+      project: 'api', supervisor: 'repos-supervisor', root, brief: join(root, '.coord', 'projects', 'api', 'brief.md'), tests: 'heavy',
+    });
+  });
+
+  test('a coordinator or project request accepts only open and close', () => {
+    assert.match(core.validateRequest({ fileName: 'coordinator.json', content: '{"name":"coordinator","action":"park"}', openTabs: [], briefExists: () => true }).reason, /"open" or "close".$/);
+    assert.match(validateProject({ content: '{"name":"api","action":"grant"}' }).reason, /"open" or "close".$/);
+  });
+
+  test('a project folder resolves inside the root, never through a link out of it or into the board', (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'toolkit-root-'));
+    t.after(() => rmSync(base, { recursive: true, force: true }));
+    const rootDir = join(base, 'root');
+    const outside = join(base, 'outside');
+
+    for (const folder of [join(rootDir, 'api'), join(rootDir, 'client', 'web'), join(rootDir, '.coord', 'x'), outside])
+      mkdirSync(folder, { recursive: true });
+    symlinkSync(outside, join(rootDir, 'escape'), 'junction');
+    symlinkSync(join(rootDir, '.coord', 'x'), join(rootDir, 'board'), 'junction');
+
+    assert.equal(core.resolveInRoot(rootDir, 'api'), realpathSync.native(join(rootDir, 'api')));
+    assert.equal(core.resolveInRoot(rootDir, 'client/web'), realpathSync.native(join(rootDir, 'client', 'web')));
+    for (const relativePath of ['escape', 'board', '.coord/x', 'missing', '.'])
+      assert.equal(core.resolveInRoot(rootDir, relativePath), undefined, relativePath);
+  });
+
+  test('a path into the root board is rejected before the file system is asked', () => {
+    for (const badPath of ['.coord/x', '.Coord/x'])
+      assert.match(validateProject({ resolveInRoot: () => assert.fail('asked') }, { path: badPath }).reason, /outside .coord/);
+  });
+
+  test('a coordinator close is discarded at start-up and refused while workers are active, parked or team.json is unreadable', () => {
+    const decide = (teamJson, atStartup = false) => core.coordinatorCloseDecision({ atStartup, teamJson });
+
+    assert.equal(decide('[{"name":"tester","state":"active"}]', true), 'discard');
+    assert.equal(decide('[{"name":"tester","state":"active"}]'), 'busy');
+    assert.equal(decide('[{"name":"tester","state":"parked"}]'), 'busy');
+    assert.equal(decide('[{"name":"tes'), 'unreadable');
+    assert.equal(decide('{}'), 'unreadable');
+    assert.equal(decide('[{"name":"tester","state":"done"}]'), 'close');
+    assert.equal(decide(undefined), 'close');
+  });
+
+  test('supervisor is reserved: it is never a worker name', () => {
+    assert.equal(core.validateRequest({ fileName: 'supervisor.json', content: '{"name":"supervisor"}', openTabs: [], briefExists: () => true }).ok, false);
+  });
 });

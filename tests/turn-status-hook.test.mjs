@@ -28,10 +28,10 @@ test('headless sessions receive nothing', () => {
   }
 });
 
-test('the instruction matches the one in the coordinator and worker prompts', () => {
+test('the instruction matches the one in the coordinator, supervisor and worker prompts', () => {
   const instruction = run('cli').stdout.trim();
 
-  for (const agent of ['coordinator', 'worker']) {
+  for (const agent of ['coordinator', 'supervisor', 'worker']) {
     const prompt = readFileSync(fileURLToPath(new URL(`../plugins/toolkit/agents/${agent}.md`, import.meta.url)), 'utf8');
 
     assert.ok(prompt.includes(instruction), agent);

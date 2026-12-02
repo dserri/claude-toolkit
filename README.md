@@ -4,19 +4,20 @@ Personal Claude Code plugins, laid out as a private plugin marketplace. A proof 
 
 ## What it does
 
-Two parts, installable separately. **[INSTALL.md](INSTALL.md) is the setup guide** (written so Claude Code can follow it for you).
+Three parts, each building on the previous one. **[INSTALL.md](INSTALL.md) is the setup guide** (written so Claude Code can follow it for you).
 
 1. **Claude sessions**: a "Claude sessions" view with the live, colour-coded status of every Claude session on the machine, a status-bar count, `Ctrl+Alt+N` to jump to waiting sessions, click-to-focus across VS Code windows, a `STATUS:` line at the end of every turn, and optionally a plain Claude tab that opens with a folder ("Toolkit: Open Claude here on startup"). Needs only the extension link and the status hooks.
 2. **Coordinator**: open a project and a **coordinator** Claude session starts in an editor tab. It reports the team recap from the collab skill, reads the project board and asks what is next. You tell it the goal; it creates the **worker** sessions the job needs, each in its own named tab with a written brief. From then on you talk to each worker in its tab: questions, decisions and approvals stay there. The coordinator keeps the workers aligned (file ownership, sequencing, shared interfaces, cross-area questions), grants the **test slot** so only one worker validates at a time, and closes each worker's tab once its approved commit is made and its last turn has ended; the conversation stays resumable. Workers that still have open work reopen with their conversation the next time you open the project.
+3. **Supervisor**: open a folder holding several projects (`repos/` or `repos/<client>/`) and a **supervisor** session starts. You tell it a goal that spans projects; it finds the git repositories one or two folders down, agrees with you which ones the goal touches, writes each project's brief and opens that project in its own VS Code window, where its coordinator starts with the brief as its goal. It keeps the projects aligned (shared contracts, order of work), shares one **heavy test slot** among projects with memory-heavy suites, and closes each coordinator when its project is done. It talks only to coordinators and cannot run commands or change anything outside its own board.
 
 | Part | Where |
 |---|---|
 | Status hooks (session events, `STATUS:` line instruction) and their installer | `status/` |
-| `toolkit:coordinator` and `toolkit:worker` agents | `plugins/toolkit/agents/` |
-| Start-up hook: runs the collab skill's team-mailbox pull for the coordinator only | `plugins/toolkit/hooks/` |
-| VS Code extension: session view, plain Claude tab, coordinator and worker tabs | `vscode/` |
+| `toolkit:coordinator`, `toolkit:worker` and `toolkit:supervisor` agents | `plugins/toolkit/agents/` |
+| Start-up hook (collab pull for the coordinator, session records) and the supervisor guard | `plugins/toolkit/hooks/` |
+| VS Code extension: session view, plain Claude tab, supervisor, coordinator and worker tabs | `vscode/` |
 
-One project per coordinator; coordinating several projects is planned.
+One project per coordinator; the supervisor coordinates several. Projects open in their own window; same-window projects are planned.
 
 ## Coordinator sessions
 
@@ -40,7 +41,31 @@ Open the project folder and run "Toolkit: Enable coordinator in this folder". It
 
 Validation is memory-heavy, so a worker asks the coordinator for the test slot before any test suite, build or SDD `--check` or completion run, and releases it when the run ends; the coordinator grants one at a time, queues the rest first come first served and reclaims the slot from a worker that ended or stopped validating. While a worker waits in the queue, the coordinator parks it: its tab closes once its turn has ended waiting, freeing its Claude process, and on the grant its session resumes with a fixed prompt saying it holds the slot. Parked workers are not reopened at start-up. Reading files, Git, OpenSpec commands and single-file lint need no slot.
 
-Sessions are named `<project>-coordinator` and `<project>-<worker>` (the project folder name in lowercase, other characters as hyphens); tabs show the short name. Enabled projects need different folder names, or their sessions share names.
+Sessions are named `<project>-coordinator`, `<project>-<worker>` and `<root>-supervisor` (the project folder name in lowercase, other characters as hyphens); tabs show the short name. Enabled projects need different folder names, or their sessions share names.
+
+## Supervisor
+
+Open the folder that holds your projects and run "Toolkit: Enable supervisor in this folder". It records the folder as a supervisor root on this machine, creates `.coord/` with an empty `projects.json` (excluded from Git only if the root is itself a repository) and opens a `supervisor` tab, which reopens whenever VS Code opens that folder; "Toolkit: Start coordinator" reopens it there too. The supervisor takes precedence over a coordinator or a plain tab in the same folder.
+
+Tell the supervisor the goal. It lists the candidate git repositories one or two folders below the root and agrees with you, for each impacted project, its role, `tests` (`heavy` for big suites, Docker or other memory-heavy runs, otherwise `light`) and `open` (`window`, the default). It then writes the brief and asks the extension to open the project: the extension checks the path (relative, no `..`, one or two levels deep, outside `.coord`, inside the root after resolving links, a git repository), enables the coordinator there as "Enable coordinator" would, writes `<project>/.coord/supervisor.json` and opens the project folder in a new VS Code window, where the coordinator starts, reads its brief and creates its workers. You talk to that coordinator and its workers in their window, with that project's Git view. If the project's window was already open before the project was enabled, run "Toolkit: Start coordinator" in it once.
+
+**Hard block.** The supervisor writes no code, runs no commands and changes nothing outside `<root>/.coord/`, enforced three ways: it starts with `--disallowedTools Bash,PowerShell,NotebookEdit,Agent,Workflow,mcp__*`; its agent allows only Read, Grep, Glob, Write, Edit, ListAgents, SendMessage and ToolSearch; and the plugin's `supervisor-guard.mjs` PreToolUse hook denies its Write and Edit calls outside `<root>/.coord/` (resolving `..` and links). The hook decides only for the supervisor session; for every other session it returns at once. Reading stays open.
+
+**Heavy test slot.** Light projects arbitrate their slot as before. A heavy project's coordinator asks the supervisor for the machine-wide heavy slot before granting its own, and releases it when its own slot falls free; its workers still ask only their coordinator, and while the coordinator waits for the heavy slot they queue and park as for a held slot. Coordinators without a supervisor behave as before.
+
+**Closing.** When a coordinator reports its project done, the supervisor writes a close request; the extension forwards it to the project's own `.coord/requests/coordinator.json`, and the project's window closes the coordinator tab once its turn has ended as finished, refusing while `team.json` still has an active or parked worker or cannot be read (`coordinator.rejected.md` says why). The window stays open. A close request left over when a project window starts is discarded.
+
+### The supervisor board (`<root>/.coord/`)
+
+| File | Written by | Contents |
+|---|---|---|
+| `projects.json` | supervisor | `[{ "name", "path", "role", "state": "active" \| "done", "tests": "heavy" \| "light", "open": "window" \| "same" }]`; `path` relative to the root, one or two levels; names unique; `same` is rejected until same-window projects exist |
+| `projects/<name>/brief.md` | supervisor | the project's brief for its coordinator: objective, dependencies, context, expected output, when to stop and ask |
+| `requests/<name>.json` | supervisor | `{ "name": "<name>" }` opens the project (`"action": "open"` too); `{ "name": "<name>", "action": "close" }` closes its coordinator; rejected requests leave `<name>.rejected.md` |
+| `test-slot.md` | supervisor | `Holder`, `Since`, `Queue` of the heavy slot, by project |
+| `log.md` | supervisor | decisions, assignments and outcomes |
+| `<project>/.coord/supervisor.json` | extension | `{ "project", "supervisor", "root", "brief", "tests" }`: tells the coordinator who supervises it, where its brief is and its test weight |
+| `<project>/.coord/requests/coordinator.json` | extension | `{ "name": "coordinator" }` opens the coordinator tab, `{ "name": "coordinator", "action": "close" }` closes it |
 
 ## Session status
 
@@ -89,7 +114,7 @@ Delete the `dserri.claude-toolkit-0.0.1` junction and reload VS Code; remove a p
 
 ```
 node --test
-node --test tests/coordinator.e2e.mjs tests/status-entrypoint.e2e.mjs
+node --test tests/coordinator.e2e.mjs tests/supervisor.e2e.mjs tests/status-entrypoint.e2e.mjs
 ```
 
 The first runs the unit, hook, installer and `claude plugin validate` tests (`claude` must be on `PATH`). The second starts real headless sessions with a model call. Tab behaviour and the session view in VS Code are verified by hand.

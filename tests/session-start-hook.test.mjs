@@ -143,6 +143,7 @@ test('no record is written for unsafe names, bad IDs, other agents or projects w
       { session_title: undefined },
       { session_id: 'not-an-id' },
       { agent_type: undefined },
+      { agent_type: 'toolkit:supervisor' },
     ]) {
       const result = runHook(home, worker(project, overrides));
 

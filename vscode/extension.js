@@ -13,6 +13,7 @@ let watching = false;
 const ENABLED_FOLDERS = 'enabledFolders';
 const PLAIN_FOLDERS = 'plainFolders';
 const OPEN_CHATS = 'openChats';
+const SUPERVISOR_FOLDERS = 'supervisorFolders';
 const CLOSE_CHECK_MS = 2_000;
 
 const coordDir = (folder) => path.join(folder, '.coord');
@@ -26,6 +27,12 @@ const plainFolders = (context) => context.globalState.get(PLAIN_FOLDERS, []);
 const isEnabled = (context, folder) => core.isEnabledFolder(enabledFolders(context), folder) && fs.existsSync(coordDir(folder));
 
 const isPlain = (context, folder) => core.isEnabledFolder(plainFolders(context), folder);
+
+const supervisorFolders = (context) => context.globalState.get(SUPERVISOR_FOLDERS, []);
+
+const projectsFile = (root) => path.join(coordDir(root), 'projects.json');
+
+const isSupervisor = (context, root) => core.isEnabledFolder(supervisorFolders(context), root) && fs.existsSync(projectsFile(root));
 
 const settings = (context) => {
   const config = vscode.workspace.getConfiguration('claudeToolkit');
@@ -67,8 +74,10 @@ const openTab = ({ name, sessionName, args, folder, claudePath, role }) => {
   void sessionsView?.publishWindow();
 };
 
-const readSessionRecord = (folder, name) => {
-  const recordFile = path.join(coordDir(folder), 'sessions', `${core.workerSessionName(folder, name)}.id`);
+const sessionNameOf = (folder, name) => (name === core.COORDINATOR_TAB ? core.coordinatorSessionName(folder) : core.workerSessionName(folder, name));
+
+const readSessionRecord = (folder, sessionName) => {
+  const recordFile = path.join(coordDir(folder), 'sessions', `${sessionName}.id`);
 
   return fs.existsSync(recordFile) ? fs.readFileSync(recordFile, 'utf8') : undefined;
 };
@@ -117,7 +126,7 @@ const resumeParked = (context, folder, name) => {
     return;
 
   const { claudePath, pluginDir } = settings(context);
-  const args = core.resumeWorkerArgs({ projectFolder: folder, pluginDir, name, sessionRecord: readSessionRecord(folder, name) });
+  const args = core.resumeWorkerArgs({ projectFolder: folder, pluginDir, name, sessionRecord: readSessionRecord(folder, core.workerSessionName(folder, name)) });
 
   openTab({ name, sessionName: core.workerSessionName(folder, name), args, folder, claudePath, role: 'worker' });
 };
@@ -143,8 +152,8 @@ const rejectRequest = (requestsDir, fileName, result) => {
 const pendingCloses = new Map();
 let closeTimer;
 
-const sessionEvents = (folder, name) => {
-  const sessionId = core.recordedSessionId(readSessionRecord(folder, name));
+const sessionEvents = (folder, sessionName) => {
+  const sessionId = core.recordedSessionId(readSessionRecord(folder, sessionName));
 
   return sessionId ? core.readStatusEvents(() => fs.readFileSync(statusEventsFile(sessionId), 'utf8')) : [];
 };
@@ -161,7 +170,7 @@ const checkPendingCloses = () => {
       continue;
     }
 
-    const decision = core.closeDecision({ events: sessionEvents(pending.folder, pending.name), requestedAt: pending.requestedAt, now: Date.now(), action: pending.action });
+    const decision = core.closeDecision({ events: sessionEvents(pending.folder, sessionName), requestedAt: pending.requestedAt, now: Date.now(), action: pending.action });
 
     if (decision === 'wait')
       continue;
@@ -183,7 +192,7 @@ const checkPendingCloses = () => {
 };
 
 const requestClose = (folder, name, requestsDir, action) => {
-  const sessionName = core.workerSessionName(folder, name);
+  const sessionName = sessionNameOf(folder, name);
   const terminal = tabsBySession.get(sessionName);
 
   if (!terminal || !vscode.window.terminals.includes(terminal)) {
@@ -197,6 +206,35 @@ const requestClose = (folder, name, requestsDir, action) => {
 
   if (pendingCloses.size > 0 && !closeTimer)
     closeTimer = setInterval(checkPendingCloses, CLOSE_CHECK_MS);
+};
+
+const openCoordinator = (context, folder) => {
+  const { claudePath, pluginDir } = settings(context);
+  const args = core.coordinatorArgs({ projectFolder: folder, pluginDir });
+
+  openTab({ name: core.COORDINATOR_TAB, sessionName: core.coordinatorSessionName(folder), args, folder, claudePath, role: 'coordinator' });
+};
+
+const CLOSE_REFUSALS = {
+  busy: 'team.json still has active or parked workers, so the coordinator stays open.',
+  unreadable: 'team.json cannot be read, so the coordinator stays open.',
+};
+
+const handleCoordinatorRequest = (context, folder, requestsDir, action, { atStartup }) => {
+  if (action === 'open') {
+    openCoordinator(context, folder);
+
+    return;
+  }
+
+  const decision = core.coordinatorCloseDecision({ atStartup, teamJson: readBoardFile(folder, 'team.json') });
+
+  if (decision === 'discard')
+    output.appendLine('Discarded a coordinator close request left over from before this window started.');
+  else if (decision === 'close')
+    requestClose(folder, core.COORDINATOR_TAB, requestsDir, 'close');
+  else
+    rejectRequest(requestsDir, 'coordinator.json', { name: core.COORDINATOR_TAB, reason: CLOSE_REFUSALS[decision] });
 };
 
 const handleRequest = (context, folder, file, { waitForWrite }) => {
@@ -215,7 +253,7 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
     content,
     openTabs: openTabNames(),
     briefExists: (name) => fs.existsSync(path.join(coordDir(folder), 'workers', name, 'brief.md')),
-    sessionRecorded: (name) => core.recordedSessionId(readSessionRecord(folder, name)) !== undefined,
+    sessionRecorded: (name) => core.recordedSessionId(readSessionRecord(folder, core.workerSessionName(folder, name))) !== undefined,
     parkingEnabled: vscode.workspace.getConfiguration('claudeToolkit').get('parkQueuedWorkers', true),
   });
 
@@ -228,7 +266,7 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
   fs.rmSync(file, { force: true });
 
   if (result.action === 'open' || result.action === 'grant')
-    pendingCloses.delete(core.workerSessionName(folder, result.name));
+    pendingCloses.delete(sessionNameOf(folder, result.name));
 
   if (!result.ok) {
     rejectRequest(requestsDir, fileName, result);
@@ -238,6 +276,12 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
 
   fs.rmSync(path.join(requestsDir, `${result.name}.rejected.md`), { force: true });
 
+  if (result.name === core.COORDINATOR_TAB) {
+    handleCoordinatorRequest(context, folder, requestsDir, result.action, { atStartup: !waitForWrite });
+
+    return;
+  }
+
   if (result.action === 'close' || result.action === 'park') {
     requestClose(folder, result.name, requestsDir, result.action);
 
@@ -245,47 +289,53 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
   }
 
   const { claudePath, pluginDir } = settings(context);
-  const sessionRecord = readSessionRecord(folder, result.name);
+  const sessionRecord = readSessionRecord(folder, core.workerSessionName(folder, result.name));
   const workerArgs = result.action === 'grant' ? core.grantWorkerArgs : core.requestedWorkerArgs;
   const args = workerArgs({ projectFolder: folder, pluginDir, name: result.name, sessionRecord });
 
   openTab({ name: result.name, sessionName: core.workerSessionName(folder, result.name), args, folder, claudePath, role: 'worker' });
 };
 
-const watchRequests = (context, folder) => {
+const watchRequests = (context, folder, handle) => {
   const requestsDir = path.join(coordDir(folder), 'requests');
 
   fs.mkdirSync(requestsDir, { recursive: true });
 
   for (const fileName of fs.readdirSync(requestsDir).filter((entry) => entry.endsWith('.json')))
-    handleRequest(context, folder, path.join(requestsDir, fileName), { waitForWrite: false });
+    handle(context, folder, path.join(requestsDir, fileName), { waitForWrite: false });
 
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(requestsDir, '*.json'));
-  const onWrite = (uri) => handleRequest(context, folder, uri.fsPath, { waitForWrite: true });
+  const onWrite = (uri) => handle(context, folder, uri.fsPath, { waitForWrite: true });
 
   watcher.onDidCreate(onWrite);
   watcher.onDidChange(onWrite);
   context.subscriptions.push(watcher);
 };
 
+const watchOnce = (context, folder, handle) => {
+  if (watching)
+    return;
+
+  watchRequests(context, folder, handle);
+  watching = true;
+};
+
 const start = (context, folder) => {
   const { claudePath, pluginDir } = settings(context);
-  const coordinatorArgs = core.coordinatorArgs({ projectFolder: folder, pluginDir });
 
-  openTab({ name: core.COORDINATOR_TAB, sessionName: core.coordinatorSessionName(folder), args: coordinatorArgs, folder, claudePath, role: 'coordinator' });
+  openCoordinator(context, folder);
 
   for (const name of readActiveWorkers(folder)) {
-    const sessionRecord = readSessionRecord(folder, name);
+    const sessionRecord = readSessionRecord(folder, core.workerSessionName(folder, name));
     const args = core.resumeWorkerArgs({ projectFolder: folder, pluginDir, name, sessionRecord });
 
     openTab({ name, sessionName: core.workerSessionName(folder, name), args, folder, claudePath, role: 'worker' });
   }
 
-  if (!watching) {
-    watchRequests(context, folder);
+  if (!watching)
     watchBoard(context, folder);
-    watching = true;
-  }
+
+  watchOnce(context, folder, handleRequest);
 };
 
 const excludeFile = (folder) => {
@@ -314,17 +364,119 @@ const addGitExclude = (folder) => {
   fs.writeFileSync(exclude, updated);
 };
 
-const enable = async (context, folder) => {
+const writeIfMissing = (file, content) => {
+  if (!fs.existsSync(file))
+    fs.writeFileSync(file, content);
+};
+
+const prepareProject = async (context, folder) => {
   await context.globalState.update(ENABLED_FOLDERS, core.withEnabledFolder(enabledFolders(context), folder));
   fs.mkdirSync(path.join(coordDir(folder), 'workers'), { recursive: true });
-
-  const teamFile = path.join(coordDir(folder), 'team.json');
-
-  if (!fs.existsSync(teamFile))
-    fs.writeFileSync(teamFile, '[]\n');
-
+  writeIfMissing(path.join(coordDir(folder), 'team.json'), '[]\n');
   addGitExclude(folder);
+};
+
+const enable = async (context, folder) => {
+  if (isSupervisor(context, folder)) {
+    void vscode.window.showWarningMessage('Claude Toolkit: this folder runs the supervisor; enable the coordinator in a project folder.');
+
+    return;
+  }
+
+  await prepareProject(context, folder);
   start(context, folder);
+};
+
+const writeCoordinatorRequest = (projectFolder, action) => {
+  const requestsDir = path.join(coordDir(projectFolder), 'requests');
+
+  fs.mkdirSync(requestsDir, { recursive: true });
+  fs.writeFileSync(path.join(requestsDir, 'coordinator.json'), core.coordinatorRequest(action));
+};
+
+const projectBrief = (root, name) => path.join(coordDir(root), 'projects', name, 'brief.md');
+
+const openProject = async (context, root, project) => {
+  await prepareProject(context, project.folder);
+
+  const link = core.supervisorLink({ projectName: project.name, rootFolder: root, briefPath: projectBrief(root, project.name), tests: project.tests });
+
+  fs.writeFileSync(path.join(coordDir(project.folder), 'supervisor.json'), `${JSON.stringify(link, null, 2)}\n`);
+  writeCoordinatorRequest(project.folder, 'open');
+  output.appendLine(`Opening project ${project.name} in a new window: ${project.folder}`);
+  await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(project.folder), { forceNewWindow: true });
+};
+
+const readProjects = (root) => (fs.existsSync(projectsFile(root)) ? fs.readFileSync(projectsFile(root), 'utf8') : '');
+
+const handleProjectRequest = (context, root, file, { waitForWrite }) => {
+  const fileName = path.basename(file);
+  const requestsDir = path.dirname(file);
+  let content;
+
+  try {
+    content = fs.readFileSync(file, 'utf8');
+  } catch {
+    return;
+  }
+
+  const result = core.validateProjectRequest({
+    fileName,
+    content,
+    projectsJson: readProjects(root),
+    resolveInRoot: (relativePath) => core.resolveInRoot(root, relativePath),
+    isGitRepo: (folder) => fs.existsSync(path.join(folder, '.git')),
+    briefExists: (name) => fs.existsSync(projectBrief(root, name)),
+  });
+
+  if (result.incomplete && waitForWrite) {
+    output.appendLine(`Waiting for ${fileName} to be fully written.`);
+
+    return;
+  }
+
+  fs.rmSync(file, { force: true });
+
+  if (!result.ok) {
+    rejectRequest(requestsDir, fileName, result);
+
+    return;
+  }
+
+  fs.rmSync(path.join(requestsDir, `${result.name}.rejected.md`), { force: true });
+
+  if (result.action === 'close') {
+    writeCoordinatorRequest(result.project.folder, 'close');
+    output.appendLine(`Asked the window of ${result.name} to close its coordinator.`);
+
+    return;
+  }
+
+  openProject(context, root, result.project).catch((error) => {
+    rejectRequest(requestsDir, fileName, { name: result.name, reason: `opening the project failed: ${error.message}` });
+  });
+};
+
+const startSupervisor = (context, root) => {
+  const { claudePath, pluginDir } = settings(context);
+  const args = core.supervisorArgs({ rootFolder: root, pluginDir });
+
+  openTab({ name: core.SUPERVISOR_TAB, sessionName: core.supervisorSessionName(root), args, folder: root, claudePath, role: 'supervisor' });
+  watchOnce(context, root, handleProjectRequest);
+};
+
+const enableSupervisor = async (context, root) => {
+  if (isEnabled(context, root)) {
+    void vscode.window.showWarningMessage('Claude Toolkit: this folder runs a project coordinator; enable the supervisor in the folder that holds the projects.');
+
+    return;
+  }
+
+  await context.globalState.update(SUPERVISOR_FOLDERS, core.withEnabledFolder(supervisorFolders(context), root));
+  fs.mkdirSync(path.join(coordDir(root), 'projects'), { recursive: true });
+  writeIfMissing(projectsFile(root), '[]\n');
+  addGitExclude(root);
+  startSupervisor(context, root);
 };
 
 const projectFolder = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -342,6 +494,12 @@ const withFolder = (action) => () => {
 };
 
 const startEnabled = (context, folder) => {
+  if (isSupervisor(context, folder)) {
+    startSupervisor(context, folder);
+
+    return;
+  }
+
   if (!isEnabled(context, folder)) {
     void vscode.window.showWarningMessage('Claude Toolkit: this folder is not enabled. Run "Toolkit: Enable coordinator in this folder".');
 
@@ -400,8 +558,8 @@ const forgetClosedChat = (context, terminal) => {
 const openOnStartup = async (context, folder) => {
   await context.globalState.update(PLAIN_FOLDERS, core.withEnabledFolder(plainFolders(context), folder));
 
-  if (isEnabled(context, folder)) {
-    void vscode.window.showInformationMessage('Claude Toolkit: this folder starts the coordinator, which takes precedence over the plain Claude tab.');
+  if (isEnabled(context, folder) || isSupervisor(context, folder)) {
+    void vscode.window.showInformationMessage('Claude Toolkit: this folder starts the coordinator or the supervisor, which takes precedence over the plain Claude tab.');
 
     return;
   }
@@ -412,14 +570,17 @@ const openOnStartup = async (context, folder) => {
 const stopOpening = async (context, folder) => {
   await context.globalState.update(PLAIN_FOLDERS, core.withoutFolder(plainFolders(context), folder));
   await context.globalState.update(ENABLED_FOLDERS, core.withoutFolder(enabledFolders(context), folder));
+  await context.globalState.update(SUPERVISOR_FOLDERS, core.withoutFolder(supervisorFolders(context), folder));
   await context.workspaceState.update(OPEN_CHATS, []);
   void vscode.window.showInformationMessage('Claude Toolkit: Claude will no longer open automatically in this folder.');
 };
 
 const startForMode = (context, folder) => {
-  const mode = core.startMode({ coordinatorEnabled: isEnabled(context, folder), plainEnabled: isPlain(context, folder) });
+  const mode = core.startMode({ supervisorEnabled: isSupervisor(context, folder), coordinatorEnabled: isEnabled(context, folder), plainEnabled: isPlain(context, folder) });
 
-  if (mode === 'coordinator')
+  if (mode === 'supervisor')
+    startSupervisor(context, folder);
+  else if (mode === 'coordinator')
     start(context, folder);
   else if (mode === 'plain')
     startPlain(context, folder);
@@ -430,6 +591,7 @@ const activate = (context) => {
   context.subscriptions.push(
     output,
     vscode.commands.registerCommand('claudeToolkit.enable', withFolder((folder) => enable(context, folder))),
+    vscode.commands.registerCommand('claudeToolkit.enableSupervisor', withFolder((folder) => enableSupervisor(context, folder))),
     vscode.commands.registerCommand('claudeToolkit.start', withFolder((folder) => startEnabled(context, folder))),
     vscode.commands.registerCommand('claudeToolkit.openOnStartup', withFolder((folder) => openOnStartup(context, folder))),
     vscode.commands.registerCommand('claudeToolkit.stopOpening', withFolder((folder) => stopOpening(context, folder))),

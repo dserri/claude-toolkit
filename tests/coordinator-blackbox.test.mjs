@@ -236,7 +236,7 @@ describe('validateRequest', () => {
     const fileNames = [
       'alpha', 'alpha.txt', 'alpha.json.json', '.json', 'alpha.JSON', '../alpha.json', 'x/alpha.json', 'x\\alpha.json',
       '..json', '...json', 'Alpha.json', 'a b.json', 'a;b.json', 'a$b.json', "a'b.json", 'a"b.json',
-      'coordinator.json', `${'a'.repeat(41)}.json`, '-a.json', 'alpha.json ', ' alpha.json'
+      'supervisor.json', `${'a'.repeat(41)}.json`, '-a.json', 'alpha.json ', ' alpha.json'
     ];
     for (const fileName of fileNames) {
       const base = fileName.replace(/\.json$/, '');
@@ -435,12 +435,13 @@ describe('session-start hook', () => {
     assert.ok(contextOf(result.stdout).startsWith('Collab pull failed:'));
   });
 
-  test('coordinator resume does nothing', () => {
+  test('coordinator resume only records its session: no pull and no context', () => {
     setMode('recap');
     const cwd = newProject(true);
     assert.equal(runHook(coordinatorInput(cwd, 'resume')).trim(), '');
     assert.equal(pulled(), false);
-    assert.deepEqual(fs.readdirSync(path.join(cwd, '.coord')), []);
+    assert.deepEqual(fs.readdirSync(path.join(cwd, '.coord')), ['sessions']);
+    assert.equal(fs.readFileSync(path.join(cwd, '.coord', 'sessions', 'proj-coordinator.id'), 'utf8'), `${uuid}\n`);
   });
 
   test('worker records its session ID at startup and resume', () => {
