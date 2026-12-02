@@ -157,6 +157,7 @@ test('the extension adds only native, labelled VS Code UI: commands, settings an
     'Toolkit: Open Claude here on startup',
     'Toolkit: Stop opening Claude here',
     'Toolkit: Show session tab',
+    'Toolkit: New chat',
     'Toolkit: Hide session until its next event',
     'Toolkit: Show session again',
     'Toolkit: Reset session order',
@@ -176,6 +177,15 @@ test('the extension adds only native, labelled VS Code UI: commands, settings an
     assert.match(setting.description, /\S{3}/, key);
     assert.equal(setting.scope, 'machine', `${key} cannot be overridden by a workspace`);
   }
+});
+
+test('New chat is offered only on project groups of the sessions view and not in the command palette', () => {
+  const { menus } = readJson('vscode', 'package.json').contributes;
+
+  assert.deepEqual(menus['view/item/context'].filter((entry) => entry.command === 'claudeToolkit.newChat'), [
+    { command: 'claudeToolkit.newChat', when: 'view == claudeToolkit.sessions && viewItem == project', group: 'chat@1' },
+  ]);
+  assert.deepEqual(menus.commandPalette.filter((entry) => entry.command === 'claudeToolkit.newChat'), [{ command: 'claudeToolkit.newChat', when: 'false' }]);
 });
 
 test('the start-up hook runs when a session starts or resumes', () => {

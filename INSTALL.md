@@ -67,7 +67,7 @@ Verify, with the developer:
 
 ### 1.5 Optional: open Claude automatically in a folder
 
-Open the project folder, then Command Palette → "Toolkit: Open Claude here on startup". A `claude` tab opens now and every time VS Code opens that folder. To resume an earlier conversation in it, use `/resume`. "Toolkit: Stop opening Claude here" turns it off.
+Open the project folder, then Command Palette → "Toolkit: Open Claude here on startup". A `claude` tab opens now and every time VS Code opens that folder. To start another conversation, right-click the project in the "Claude sessions" view → "Toolkit: New chat" (tabs `claude-2`, `claude-3`…). Chat tabs still open when VS Code closes reopen with the folder and continue their conversation (a tab that never got a prompt starts a new one); a tab you close is forgotten. To switch to an earlier conversation, use `/resume`. "Toolkit: Stop opening Claude here" turns it off.
 
 ## Part 2: Coordinator (optional)
 

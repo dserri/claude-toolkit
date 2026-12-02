@@ -35,6 +35,10 @@
         "title": "Toolkit: Show session tab"
       },
       {
+        "command": "claudeToolkit.newChat",
+        "title": "Toolkit: New chat"
+      },
+      {
         "command": "claudeToolkit.hideSession",
         "title": "Toolkit: Hide session until its next event",
         "icon": "$(eye-closed)"
@@ -110,6 +114,11 @@
           "command": "claudeToolkit.moveDown",
           "when": "view == claudeToolkit.sessions && viewItem =~ /^(session|project)$/",
           "group": "order@2"
+        },
+        {
+          "command": "claudeToolkit.newChat",
+          "when": "view == claudeToolkit.sessions && viewItem == project",
+          "group": "chat@1"
         }
       ],
       "commandPalette": [
@@ -131,6 +140,10 @@
         },
         {
           "command": "claudeToolkit.showSessionAgain",
+          "when": "false"
+        },
+        {
+          "command": "claudeToolkit.newChat",
           "when": "false"
         }
       ]

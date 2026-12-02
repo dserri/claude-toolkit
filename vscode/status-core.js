@@ -337,12 +337,28 @@ const sessionLocation = (sessionName, ownPid, windows, sessionPid) => {
   return holder.pid === ownPid ? { kind: 'here', window: holder } : { kind: 'other', window: holder };
 };
 
+const folderName = (folder) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+
+const chatWindow = (project, ownPid, windows) => {
+  const matching = windows.filter((entry) => project !== '' && folderName(entry.folder) === project);
+
+  return matching.find((entry) => entry.pid === ownPid) ?? matching[0];
+};
+
+const promptedSessionId = (sessions, pid) => sessions.find((session) => session.pid === pid && session.status !== 'idle')?.id;
+
+const CHAT_REQUEST_MS = 60 * 1000;
+
+// A chat request counts only when it is recent: a file left behind (a window on an
+// older extension never deletes it, and process ids are reused) must not open a chat.
+const freshChatRequest = (request, now) => Number.isFinite(request?.at) && request.at <= now && now - request.at <= CHAT_REQUEST_MS;
+
 const locationLabel = (location) => {
   if (location.kind === 'here')
     return 'in this window';
 
   if (location.kind === 'other')
-    return `in window ${location.window.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? location.window.folder}`;
+    return `in window ${folderName(location.window.folder) || location.window.folder}`;
 
   return 'not in a toolkit tab';
 };
@@ -351,9 +367,11 @@ module.exports = {
   STATUS,
   byUrgency,
   cardDescription,
+  chatWindow,
   clickAction,
   nextWaiting,
   waitingSessions,
+  folderName,
   formatDuration,
   groupByProject,
   groupDescription,
@@ -361,6 +379,8 @@ module.exports = {
   dropEnded,
   latestPerProcess,
   plainTabRename,
+  promptedSessionId,
+  freshChatRequest,
   pruneOrderKeys,
   latestPerTitle,
   liveWindows,

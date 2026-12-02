@@ -17,8 +17,10 @@ const statusDir = () => path.join(os.homedir(), '.agent-status');
 const sessionsDir = () => path.join(statusDir(), 'sessions');
 const windowsDir = () => path.join(statusDir(), 'windows');
 const focusDir = () => path.join(statusDir(), 'focus');
+const chatDir = () => path.join(statusDir(), 'chat');
 const ownWindowFile = () => path.join(windowsDir(), `${process.pid}.json`);
 const focusFile = (pid) => path.join(focusDir(), `${pid}.json`);
+const chatFile = (pid) => path.join(chatDir(), `${pid}.json`);
 
 const writeFocusRequest = (windowPid, session) => registry.writeAtomically(focusFile(windowPid), JSON.stringify({ session: session.name, pid: session.pid, at: Date.now() }));
 
@@ -44,9 +46,10 @@ const readSessions = (now, stuckMs) => {
 const readWindows = () => registry.readLiveWindows(windowsDir(), isAlive);
 
 class SessionsProvider {
-  constructor(tabsBySession, plainTabs, globalState) {
+  constructor(tabsBySession, plainTabs, chats, globalState) {
     this.tabsBySession = tabsBySession;
     this.plainTabs = plainTabs;
+    this.chats = chats;
     this.globalState = globalState;
     this.sessions = [];
     this.allSessions = [];
@@ -86,6 +89,7 @@ class SessionsProvider {
     this.hiddenSessions = split.hidden;
     this.groups = status.orderedGroups(status.groupByProject(this.sessions), this.globalState.get(SESSION_ORDER, {}));
     this.renameActivePlainTab(all);
+    this.recordChatSessions(all);
     this.updateStatusBar();
     this.changed.fire();
   }
@@ -228,6 +232,49 @@ class SessionsProvider {
     vscode.commands.executeCommand('workbench.action.terminal.renameWithArg', { name }).then(undefined, (error) => {
       void vscode.window.showWarningMessage(`Claude Toolkit: could not rename the Claude tab: ${error.message}`);
     });
+  }
+
+  recordChatSessions(sessions) {
+    for (const [pid, terminal] of this.tabPids) {
+      const name = this.plainTabs.get(terminal);
+      const sessionId = name === undefined ? undefined : status.promptedSessionId(sessions, pid);
+
+      if (sessionId)
+        this.chats.recordSession(name, sessionId);
+    }
+  }
+
+  newChat(group) {
+    const target = status.chatWindow(group.project, process.pid, this.windows);
+
+    if (!target) {
+      void vscode.window.showInformationMessage(`Open the ${group.project} folder in VS Code first: a new chat starts in its project's window.`);
+
+      return;
+    }
+
+    if (target.pid === process.pid) {
+      this.chats.open();
+
+      return;
+    }
+
+    registry.writeAtomically(chatFile(target.pid), JSON.stringify({ at: Date.now() }));
+    void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(target.folder), { forceNewWindow: true });
+  }
+
+  receiveChatRequest() {
+    const file = chatFile(process.pid);
+
+    if (!fs.existsSync(file))
+      return;
+
+    const request = registry.readJson(file);
+
+    fs.rmSync(file, { force: true });
+
+    if (status.freshChatRequest(request, Date.now()))
+      this.chats.open();
   }
 
   location(session) {
@@ -385,8 +432,11 @@ const watch = (directory, pattern, onEvent) => {
   return watcher;
 };
 
-const registerSessionsView = (context, tabsBySession, plainTabs) => {
-  const provider = new SessionsProvider(tabsBySession, plainTabs, context.globalState);
+const registerSessionsView = (context, tabsBySession, plainTabs, chats) => {
+  const provider = new SessionsProvider(tabsBySession, plainTabs, chats, context.globalState);
+
+  // A request left for an earlier window with this process id is not for this one.
+  fs.rmSync(chatFile(process.pid), { force: true });
 
   const refresh = () => provider.refresh();
   const timer = setInterval(refresh, REFRESH_MS);
@@ -396,6 +446,7 @@ const registerSessionsView = (context, tabsBySession, plainTabs) => {
     watch(sessionsDir(), '*.jsonl', refresh),
     watch(windowsDir(), '*.json', refresh),
     watch(focusDir(), `${process.pid}.json`, () => provider.receiveFocusRequest()),
+    watch(chatDir(), `${process.pid}.json`, () => provider.receiveChatRequest()),
     { dispose: () => clearInterval(timer) },
     { dispose: () => fs.rmSync(ownWindowFile(), { force: true }) },
     vscode.window.createTreeView(VIEW_ID, { treeDataProvider: provider, dragAndDropController: dragAndDrop(provider) }),
@@ -403,6 +454,7 @@ const registerSessionsView = (context, tabsBySession, plainTabs) => {
     vscode.commands.registerCommand('claudeToolkit.moveUp', (element) => provider.move(element, -1)),
     vscode.commands.registerCommand('claudeToolkit.moveDown', (element) => provider.move(element, 1)),
     vscode.commands.registerCommand('claudeToolkit.focusSession', (session) => provider.focus(session)),
+    vscode.commands.registerCommand('claudeToolkit.newChat', (group) => provider.newChat(group)),
     vscode.commands.registerCommand('claudeToolkit.hideSession', (session) => provider.hide(session)),
     vscode.commands.registerCommand('claudeToolkit.showSessionAgain', (session) => provider.showAgain(session)),
     vscode.commands.registerCommand('claudeToolkit.focusMostUrgent', () => provider.focusMostUrgent()),

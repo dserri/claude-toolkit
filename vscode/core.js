@@ -5,6 +5,7 @@ const WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const REQUEST_FILE = /^([^/\\]+)\.json$/;
 const COORDINATOR_TAB = 'coordinator';
 const PLAIN_TAB = 'claude';
+const CHAT_NAME = /^claude(-\d+)?$/;
 const COORDINATOR_PROMPT = 'Start-up: report the team recap if one is in your context, then read the board in .coord/ and summarize the open work and what you need from me.';
 const EXCLUDE_ENTRY = '.coord/';
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -12,9 +13,9 @@ const MAX_PREFIX_LENGTH = 50;
 const FIRST_COLUMN = 1;
 const SECOND_COLUMN = 2;
 
-const RESERVED_TABS = new Set([COORDINATOR_TAB, PLAIN_TAB]);
+const isChatName = (name) => typeof name === 'string' && CHAT_NAME.test(name);
 
-const isWorkerName = (name) => typeof name === 'string' && WORKER_NAME.test(name) && !RESERVED_TABS.has(name);
+const isWorkerName = (name) => typeof name === 'string' && WORKER_NAME.test(name) && name !== COORDINATOR_TAB && !isChatName(name);
 
 const trimHyphens = (value) => value.replace(/^-+|-+$/g, '');
 
@@ -40,9 +41,56 @@ const commonArgs = (pluginDir) => ['--plugin-dir', pluginDir, '--permission-mode
 
 const coordinatorSessionName = (projectFolder) => `${sessionPrefix(projectFolder)}-coordinator`;
 
-const plainSessionName = (projectFolder) => `${sessionPrefix(projectFolder)}-claude`;
+const plainSessionName = (projectFolder, name = PLAIN_TAB) => `${sessionPrefix(projectFolder)}-${name}`;
 
-const plainArgs = ({ projectFolder }) => ['--name', plainSessionName(projectFolder)];
+const plainArgs = ({ projectFolder, name = PLAIN_TAB }) => ['--name', plainSessionName(projectFolder, name)];
+
+const chatName = (index) => (index === 1 ? PLAIN_TAB : `${PLAIN_TAB}-${index}`);
+
+const newChatTab = (projectFolder, isTaken) => {
+  for (let index = 1; ; index++) {
+    const name = chatName(index);
+    const sessionName = plainSessionName(projectFolder, name);
+
+    if (!isTaken(name, sessionName))
+      return { name, sessionName };
+  }
+};
+
+const withChat = (chats, name) => (chats.some((chat) => chat.name === name) ? chats : [...chats, { name }]);
+
+const withChatSession = (chats, name, sessionId) => {
+  if (!chats.some((chat) => chat.name === name && chat.sessionId !== sessionId))
+    return chats;
+
+  return chats.map((chat) => (chat.name === name ? { name, sessionId } : chat));
+};
+
+const withoutChat = (chats, name) => chats.filter((chat) => chat.name !== name);
+
+const keptChats = (stored) => {
+  const kept = [];
+
+  for (const entry of Array.isArray(stored) ? stored : []) {
+    if (!isChatName(entry?.name) || kept.some((chat) => chat.name === entry.name))
+      continue;
+
+    const sessionId = recordedSessionId(entry.sessionId);
+
+    kept.push(sessionId ? { name: entry.name, sessionId } : { name: entry.name });
+  }
+
+  return kept;
+};
+
+const restoreChatArgs = ({ projectFolder, name, sessionId }) => {
+  if (!isChatName(name))
+    throw new Error(`Invalid chat name: ${JSON.stringify(name)}`);
+
+  const recorded = recordedSessionId(sessionId);
+
+  return recorded ? ['--resume', recorded] : plainArgs({ projectFolder, name });
+};
 
 const tabAlreadyOpen = ({ tracked, openTerminals, name, openNames }) => (tracked !== undefined && openTerminals.includes(tracked)) || openNames.includes(name);
 
@@ -70,9 +118,9 @@ const newWorkerArgs = ({ projectFolder, pluginDir, name }) => [
 ];
 
 const recordedSessionId = (sessionRecord) => {
-  const sessionId = sessionRecord?.trim();
+  const sessionId = typeof sessionRecord === 'string' ? sessionRecord.trim() : '';
 
-  return SESSION_ID.test(sessionId ?? '') ? sessionId : undefined;
+  return SESSION_ID.test(sessionId) ? sessionId : undefined;
 };
 
 const resumeWorkerArgs = ({ projectFolder, pluginDir, name, sessionRecord }) => {
@@ -238,7 +286,14 @@ const terminalOptions = ({ name, claudePath, args, folder, role, layout }) => ({
 module.exports = {
   COORDINATOR_TAB,
   PLAIN_TAB,
+  isChatName,
+  keptChats,
+  newChatTab,
   plainArgs,
+  restoreChatArgs,
+  withChat,
+  withChatSession,
+  withoutChat,
   plainSessionName,
   startMode,
   tabAlreadyOpen,

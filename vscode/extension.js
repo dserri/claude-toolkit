@@ -12,6 +12,7 @@ let watching = false;
 
 const ENABLED_FOLDERS = 'enabledFolders';
 const PLAIN_FOLDERS = 'plainFolders';
+const OPEN_CHATS = 'openChats';
 const CLOSE_CHECK_MS = 2_000;
 
 const coordDir = (folder) => path.join(folder, '.coord');
@@ -38,7 +39,7 @@ const settings = (context) => {
 const openTabNames = () => vscode.window.terminals.map((terminal) => terminal.name);
 
 const tabsBySession = new Map();
-const plainTabs = new WeakSet();
+const plainTabs = new WeakMap();
 
 const openTab = ({ name, sessionName, args, folder, claudePath, role }) => {
   const layout = vscode.workspace.getConfiguration('claudeToolkit').get('workerLayout', 'beside');
@@ -59,7 +60,7 @@ const openTab = ({ name, sessionName, args, folder, claudePath, role }) => {
   tabsBySession.set(sessionName, terminal);
 
   if (role === 'plain')
-    plainTabs.add(terminal);
+    plainTabs.set(terminal, name);
 
   void sessionsView?.publishWindow();
 };
@@ -294,17 +295,50 @@ const startEnabled = (context, folder) => {
   start(context, folder);
 };
 
-const startPlain = (context, folder) => {
+const storedChats = (context) => core.keptChats(context.workspaceState.get(OPEN_CHATS, []));
+
+const storeChats = (context, change) => {
+  const chats = storedChats(context);
+  const changed = change(chats);
+
+  if (changed === chats)
+    return;
+
+  context.workspaceState.update(OPEN_CHATS, changed).then(undefined, (error) => {
+    void vscode.window.showErrorMessage(`Claude Toolkit: could not save the open chats: ${error.message}`);
+  });
+};
+
+const openChat = (context, folder, name, args) => {
   const { claudePath } = settings(context);
 
-  openTab({
-    name: core.PLAIN_TAB,
-    sessionName: core.plainSessionName(folder),
-    args: core.plainArgs({ projectFolder: folder }),
-    folder,
-    claudePath,
-    role: 'plain',
-  });
+  openTab({ name, sessionName: core.plainSessionName(folder, name), args, folder, claudePath, role: 'plain' });
+  storeChats(context, (chats) => core.withChat(chats, name));
+};
+
+const startPlain = (context, folder, name = core.PLAIN_TAB) => openChat(context, folder, name, core.plainArgs({ projectFolder: folder, name }));
+
+const chatTaken = (name, sessionName) => core.tabAlreadyOpen({
+  tracked: tabsBySession.get(sessionName),
+  openTerminals: vscode.window.terminals,
+  name,
+  openNames: openTabNames(),
+});
+
+const newChat = (context, folder) => startPlain(context, folder, core.newChatTab(folder, chatTaken).name);
+
+const restoreChats = (context, folder) => {
+  for (const chat of storedChats(context))
+    openChat(context, folder, chat.name, core.restoreChatArgs({ projectFolder: folder, ...chat }));
+};
+
+const closedByDeveloper = (terminal) => [vscode.TerminalExitReason.User, vscode.TerminalExitReason.Process].includes(terminal.exitStatus?.reason);
+
+const forgetClosedChat = (context, terminal) => {
+  const name = plainTabs.get(terminal);
+
+  if (name !== undefined && closedByDeveloper(terminal))
+    storeChats(context, (chats) => core.withoutChat(chats, name));
 };
 
 const openOnStartup = async (context, folder) => {
@@ -322,6 +356,7 @@ const openOnStartup = async (context, folder) => {
 const stopOpening = async (context, folder) => {
   await context.globalState.update(PLAIN_FOLDERS, core.withoutFolder(plainFolders(context), folder));
   await context.globalState.update(ENABLED_FOLDERS, core.withoutFolder(enabledFolders(context), folder));
+  await context.workspaceState.update(OPEN_CHATS, []);
   void vscode.window.showInformationMessage('Claude Toolkit: Claude will no longer open automatically in this folder.');
 };
 
@@ -342,13 +377,20 @@ const activate = (context) => {
     vscode.commands.registerCommand('claudeToolkit.start', withFolder((folder) => startEnabled(context, folder))),
     vscode.commands.registerCommand('claudeToolkit.openOnStartup', withFolder((folder) => openOnStartup(context, folder))),
     vscode.commands.registerCommand('claudeToolkit.stopOpening', withFolder((folder) => stopOpening(context, folder))),
+    vscode.window.onDidCloseTerminal((terminal) => forgetClosedChat(context, terminal)),
   );
-  sessionsView = registerSessionsView(context, tabsBySession, plainTabs);
+  sessionsView = registerSessionsView(context, tabsBySession, plainTabs, {
+    open: withFolder((folder) => newChat(context, folder)),
+    recordSession: (name, sessionId) => storeChats(context, (chats) => core.withChatSession(chats, name, sessionId)),
+  });
 
   const folder = projectFolder();
 
-  if (folder)
-    startForMode(context, folder);
+  if (!folder)
+    return;
+
+  restoreChats(context, folder);
+  startForMode(context, folder);
 };
 
 const deactivate = () => {
