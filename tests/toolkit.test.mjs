@@ -261,3 +261,13 @@ test('the request shapes in the supervisor prompt are the ones the extension acc
   for (const content of shapes)
     assert.equal(core.validateProjectRequest({ fileName: 'api.json', content, projectsJson, resolveInRoot: (relativePath) => join(root, relativePath), isGitRepo: () => true, briefExists: () => true }).ok, true, content);
 });
+
+test('the toolkit version is semver and has the newest changelog entry', () => {
+  const { version } = readJson('vscode', 'package.json');
+  const changelog = readFileSync(join(root, 'vscode', 'CHANGELOG.md'), 'utf8');
+  const newest = /^## (\S+) - \d{4}-\d{2}-\d{2}$/m.exec(changelog);
+
+  assert.match(version, /^\d+\.\d+\.\d+$/);
+  assert.equal(newest?.[1], version);
+  assert.equal(readJson('plugins', 'toolkit', '.claude-plugin', 'plugin.json').version, undefined);
+});

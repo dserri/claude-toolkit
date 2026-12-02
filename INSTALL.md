@@ -36,16 +36,16 @@ Verify: `<clone>/vscode/package.json` and `<clone>/status/install.mjs` exist.
 Windows (PowerShell):
 
 ```
-New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\dserri.claude-toolkit-0.0.1" -Target "<clone>\vscode"
+New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\dserri.claude-toolkit" -Target "<clone>\vscode"
 ```
 
 macOS / Linux:
 
 ```
-ln -s "<clone>/vscode" ~/.vscode/extensions/dserri.claude-toolkit-0.0.1
+ln -s "<clone>/vscode" ~/.vscode/extensions/dserri.claude-toolkit
 ```
 
-Verify: `code --list-extensions --show-versions` lists `dserri.claude-toolkit@0.0.1`.
+Verify: `code --list-extensions --show-versions` lists `dserri.claude-toolkit@<version>`, the `version` in `<clone>/vscode/package.json`. A link made before 1.0.0 is named `dserri.claude-toolkit-0.0.1`; it keeps working and needs no change.
 
 ### 1.3 Install the status hooks
 
@@ -101,7 +101,7 @@ node <clone>/status/install.mjs
 
 Re-running the installer after a pull is required whenever the hook entries change; it replaces only the toolkit's own entries.
 
-Then reload VS Code windows.
+Then reload VS Code windows. The extension shows once which version is now loaded, with a "What's new" button for `vscode/CHANGELOG.md`; the "Claude sessions" view shows the version next to its title.
 
 ## Uninstalling
 
@@ -109,7 +109,7 @@ Then reload VS Code windows.
 node <clone>/status/install.mjs --uninstall
 ```
 
-Then delete the extension link (`~/.vscode/extensions/dserri.claude-toolkit-0.0.1`), reload VS Code, and optionally delete `~/.agent-status/`. "Toolkit: Stop opening Claude here" before uninstalling removes a folder's automatic start.
+Then delete the extension link (`~/.vscode/extensions/dserri.claude-toolkit`, or `dserri.claude-toolkit-0.0.1` for a link made before 1.0.0), reload VS Code, and optionally delete `~/.agent-status/`. "Toolkit: Stop opening Claude here" before uninstalling removes a folder's automatic start.
 
 ## Troubleshooting
 

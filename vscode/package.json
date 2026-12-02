@@ -3,7 +3,7 @@
   "displayName": "Claude Toolkit",
   "description": "Opens a Claude Code supervisor, project coordinators and their worker sessions as named editor tabs, and shows the status of every Claude session.",
   "publisher": "dserri",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "private": true,
   "engines": {
     "vscode": "^1.90.0"

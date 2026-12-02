@@ -426,3 +426,9 @@ describe('supervisor', () => {
     assert.equal(core.validateRequest({ fileName: 'supervisor.json', content: '{"name":"supervisor"}', openTabs: [], briefExists: () => true }).ok, false);
   });
 });
+
+test('the version notice names a new or changed version once, and nothing when it is unchanged', () => {
+  assert.equal(core.versionNotice({ previous: undefined, current: '1.0.0' }), 'Claude Toolkit 1.0.0 is loaded.');
+  assert.equal(core.versionNotice({ previous: '1.0.0', current: '1.1.0' }), 'Claude Toolkit 1.1.0 is loaded (was 1.0.0).');
+  assert.equal(core.versionNotice({ previous: '1.1.0', current: '1.1.0' }), undefined);
+});

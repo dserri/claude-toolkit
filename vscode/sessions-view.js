@@ -505,6 +505,9 @@ const registerSessionsView = (context, tabsBySession, plainTabs, chats, board) =
 
   const refresh = () => provider.refresh();
   const timer = setInterval(refresh, REFRESH_MS);
+  const treeView = vscode.window.createTreeView(VIEW_ID, { treeDataProvider: provider, dragAndDropController: dragAndDrop(provider) });
+
+  treeView.description = `v${context.extension.packageJSON.version}`;
 
   context.subscriptions.push(
     provider.statusBar,
@@ -515,7 +518,7 @@ const registerSessionsView = (context, tabsBySession, plainTabs, chats, board) =
     watch(resumeDir(), `${process.pid}.json`, () => provider.receiveResumeRequest()),
     { dispose: () => clearInterval(timer) },
     { dispose: () => fs.rmSync(ownWindowFile(), { force: true }) },
-    vscode.window.createTreeView(VIEW_ID, { treeDataProvider: provider, dragAndDropController: dragAndDrop(provider) }),
+    treeView,
     vscode.commands.registerCommand('claudeToolkit.resetOrder', () => provider.resetOrder()),
     vscode.commands.registerCommand('claudeToolkit.moveUp', (element) => provider.move(element, -1)),
     vscode.commands.registerCommand('claudeToolkit.moveDown', (element) => provider.move(element, 1)),

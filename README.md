@@ -97,6 +97,8 @@ The event hook (`status/status-hook.mjs`) runs asynchronously, so sessions never
 
 The organization's managed Claude Code policy currently allows only the official Anthropic marketplace, so the plugin is loaded from the clone with `--plugin-dir` (the extension does it; by hand: `claude --plugin-dir <clone>/plugins/toolkit`). Update with `git pull`, then reload VS Code.
 
+**Versions.** The toolkit has one version, `version` in `vscode/package.json`, with its notes in [vscode/CHANGELOG.md](vscode/CHANGELOG.md) (also the extension's Changelog tab in VS Code). After a reload, the extension says once which version is loaded, with a "What's new" button, and the "Claude sessions" view shows it next to its title. Releases are tagged `v<version>`.
+
 Once an admin allows the marketplace:
 
 ```
@@ -104,11 +106,11 @@ claude plugin marketplace add dserri/claude-toolkit
 claude plugin install toolkit@claude-toolkit
 ```
 
-and enable auto-update for `claude-toolkit` in `/plugin` → Marketplaces. The plugin declares no version, so every pushed commit is a release.
+and enable auto-update for `claude-toolkit` in `/plugin` → Marketplaces. The plugin declares no version of its own, so every pushed commit reaches the sessions; the toolkit version above names the releases.
 
 ## Roll back
 
-Delete the `dserri.claude-toolkit-0.0.1` junction and reload VS Code; remove a project's `.coord/` folder if you no longer want its board. Sessions started by hand work as before.
+Delete the extension link (`dserri.claude-toolkit`, or `dserri.claude-toolkit-0.0.1` if made before 1.0.0) and reload VS Code; remove a project's `.coord/` folder if you no longer want its board. Sessions started by hand work as before.
 
 ## Develop
 

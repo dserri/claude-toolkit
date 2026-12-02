@@ -14,6 +14,8 @@ const ENABLED_FOLDERS = 'enabledFolders';
 const PLAIN_FOLDERS = 'plainFolders';
 const OPEN_CHATS = 'openChats';
 const SUPERVISOR_FOLDERS = 'supervisorFolders';
+const LAST_VERSION = 'lastVersion';
+const WHATS_NEW = "What's new";
 const CLOSE_CHECK_MS = 2_000;
 
 const coordDir = (folder) => path.join(folder, '.coord');
@@ -586,6 +588,22 @@ const startForMode = (context, folder) => {
     startPlain(context, folder);
 };
 
+const announceVersion = (context) => {
+  const current = context.extension.packageJSON.version;
+  const notice = core.versionNotice({ previous: context.globalState.get(LAST_VERSION), current });
+
+  if (!notice)
+    return;
+
+  const logFailure = (error) => output.appendLine(`Version notice: ${error.message}`);
+
+  context.globalState.update(LAST_VERSION, current).then(undefined, logFailure);
+  vscode.window.showInformationMessage(notice, WHATS_NEW).then((choice) => {
+    if (choice === WHATS_NEW)
+      return vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.joinPath(context.extensionUri, 'CHANGELOG.md'));
+  }).then(undefined, logFailure);
+};
+
 const activate = (context) => {
   output = vscode.window.createOutputChannel('Claude Toolkit');
   context.subscriptions.push(
@@ -605,6 +623,8 @@ const activate = (context) => {
     holder: () => slotHolderSession,
     resume: (name) => resumeParked(context, projectFolder(), name),
   });
+
+  announceVersion(context);
 
   const folder = projectFolder();
 

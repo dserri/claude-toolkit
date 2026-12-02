@@ -470,6 +470,13 @@ const closeDecision = ({ events, requestedAt, now, action = 'close' }) => {
   return STILL_RUNNING.has(current) ? 'wait' : 'cancel';
 };
 
+const versionNotice = ({ previous, current }) => {
+  if (previous === current)
+    return undefined;
+
+  return previous ? `Claude Toolkit ${current} is loaded (was ${previous}).` : `Claude Toolkit ${current} is loaded.`;
+};
+
 const withExcludeEntry = (excludeText) => {
   const lines = excludeText.split(/\r?\n/).map((line) => line.trim());
 
@@ -526,6 +533,7 @@ module.exports = {
   supervisorLink,
   supervisorSessionName,
   validateProjectRequest,
+  versionNotice,
   plainArgs,
   resolveInRoot,
   restoreChatArgs,
