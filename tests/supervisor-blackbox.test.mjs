@@ -94,21 +94,16 @@ describe('supervisorArgs', () => {
 });
 
 describe('startMode', () => {
-  test('the supervisor takes precedence over the coordinator, which takes precedence over the plain tab', () => {
+  test('the supervisor is never a start mode: the coordinator takes precedence over the plain tab', () => {
     const cases = [
-      [true, true, true, 'supervisor'],
-      [true, true, false, 'supervisor'],
-      [true, false, true, 'supervisor'],
-      [true, false, false, 'supervisor'],
-      [false, true, true, 'coordinator'],
-      [false, true, false, 'coordinator'],
-      [false, false, true, 'plain'],
-      [false, false, false, 'none'],
+      [true, true, 'coordinator'],
+      [true, false, 'coordinator'],
+      [false, true, 'plain'],
+      [false, false, 'none'],
     ];
 
-    for (const [supervisorEnabled, coordinatorEnabled, plainEnabled, expected] of cases) {
-      assert.equal(core.startMode({ supervisorEnabled, coordinatorEnabled, plainEnabled }), expected, JSON.stringify({ supervisorEnabled, coordinatorEnabled, plainEnabled }));
-    }
+    for (const [coordinatorEnabled, plainEnabled, expected] of cases)
+      assert.equal(core.startMode({ supervisorEnabled: true, coordinatorEnabled, plainEnabled }), expected, JSON.stringify({ coordinatorEnabled, plainEnabled }));
   });
 });
 

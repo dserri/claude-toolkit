@@ -13,7 +13,6 @@ let watching = false;
 const ENABLED_FOLDERS = 'enabledFolders';
 const PLAIN_FOLDERS = 'plainFolders';
 const OPEN_CHATS = 'openChats';
-const SUPERVISOR_FOLDERS = 'supervisorFolders';
 const LAST_VERSION = 'lastVersion';
 const WHATS_NEW = "What's new";
 const CLOSE_CHECK_MS = 2_000;
@@ -30,11 +29,7 @@ const isEnabled = (context, folder) => core.isEnabledFolder(enabledFolders(conte
 
 const isPlain = (context, folder) => core.isEnabledFolder(plainFolders(context), folder);
 
-const supervisorFolders = (context) => context.globalState.get(SUPERVISOR_FOLDERS, []);
-
 const projectsFile = (root) => path.join(coordDir(root), 'projects.json');
-
-const isSupervisor = (context, root) => core.isEnabledFolder(supervisorFolders(context), root) && fs.existsSync(projectsFile(root));
 
 const settings = (context) => {
   const config = vscode.workspace.getConfiguration('claudeToolkit');
@@ -311,14 +306,15 @@ const watchRequests = (context, folder, handle) => {
 
   watcher.onDidCreate(onWrite);
   watcher.onDidChange(onWrite);
-  context.subscriptions.push(watcher);
+
+  return watcher;
 };
 
 const watchOnce = (context, folder, handle) => {
   if (watching)
     return;
 
-  watchRequests(context, folder, handle);
+  context.subscriptions.push(watchRequests(context, folder, handle));
   watching = true;
 };
 
@@ -379,8 +375,8 @@ const prepareProject = async (context, folder) => {
 };
 
 const enable = async (context, folder) => {
-  if (isSupervisor(context, folder)) {
-    void vscode.window.showWarningMessage('Claude Toolkit: this folder runs the supervisor; enable the coordinator in a project folder.');
+  if (core.isSameFolder(folder, vscode.workspace.getConfiguration('claudeToolkit').get('supervisorRoot', ''))) {
+    void vscode.window.showWarningMessage('Claude Toolkit: this folder is the supervisor root (claudeToolkit.supervisorRoot); enable the coordinator in a project folder.');
 
     return;
   }
@@ -409,6 +405,14 @@ const openProject = async (context, root, project) => {
   await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(project.folder), { forceNewWindow: true });
 };
 
+const handoffNote = (root, name) => path.join(coordDir(root), 'handoffs', `${name}.md`);
+
+const openHandoff = async (context, root, project) => {
+  await context.globalState.update(core.handoffStateKey(project.folder), { notePath: handoffNote(root, project.name), at: Date.now() });
+  output.appendLine(`Handing off to ${project.name} in a new window: ${project.folder}`);
+  await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(project.folder), { forceNewWindow: true });
+};
+
 const readProjects = (root) => (fs.existsSync(projectsFile(root)) ? fs.readFileSync(projectsFile(root), 'utf8') : '');
 
 const handleProjectRequest = (context, root, file, { waitForWrite }) => {
@@ -429,6 +433,7 @@ const handleProjectRequest = (context, root, file, { waitForWrite }) => {
     resolveInRoot: (relativePath) => core.resolveInRoot(root, relativePath),
     isGitRepo: (folder) => fs.existsSync(path.join(folder, '.git')),
     briefExists: (name) => fs.existsSync(projectBrief(root, name)),
+    noteExists: (name) => fs.existsSync(handoffNote(root, name)),
   });
 
   if (result.incomplete && waitForWrite) {
@@ -454,31 +459,89 @@ const handleProjectRequest = (context, root, file, { waitForWrite }) => {
     return;
   }
 
-  openProject(context, root, result.project).catch((error) => {
+  const openAction = result.action === 'handoff' ? openHandoff : openProject;
+
+  openAction(context, root, result.project).catch((error) => {
     rejectRequest(requestsDir, fileName, { name: result.name, reason: `opening the project failed: ${error.message}` });
   });
 };
 
-const startSupervisor = (context, root) => {
-  const { claudePath, pluginDir } = settings(context);
-  const args = core.supervisorArgs({ rootFolder: root, pluginDir });
+let supervisorRequests;
 
-  openTab({ name: core.SUPERVISOR_TAB, sessionName: core.supervisorSessionName(root), args, folder: root, claudePath, role: 'supervisor' });
-  watchOnce(context, root, handleProjectRequest);
+const watchSupervisorRequests = (context, root, terminal) => {
+  supervisorRequests?.watcher.dispose();
+  supervisorRequests = { terminal, watcher: watchRequests(context, root, handleProjectRequest) };
 };
 
-const enableSupervisor = async (context, root) => {
-  if (isEnabled(context, root)) {
-    void vscode.window.showWarningMessage('Claude Toolkit: this folder runs a project coordinator; enable the supervisor in the folder that holds the projects.');
+const stopSupervisorRequests = (terminal) => {
+  if (supervisorRequests?.terminal !== terminal)
+    return;
+
+  supervisorRequests.watcher.dispose();
+  supervisorRequests = undefined;
+};
+
+const supervisorRoot = async () => {
+  const configured = vscode.workspace.getConfiguration('claudeToolkit').get('supervisorRoot', '');
+
+  if (configured)
+    return configured;
+
+  const picked = await vscode.window.showOpenDialog({ canSelectFolders: true, canSelectFiles: false, canSelectMany: false, title: 'Folder holding your projects', openLabel: 'Use as supervisor root' });
+  const root = picked?.[0]?.fsPath;
+
+  if (root)
+    await vscode.workspace.getConfiguration('claudeToolkit').update('supervisorRoot', root, vscode.ConfigurationTarget.Global);
+
+  return root;
+};
+
+const prepareSupervisorBoard = (root) => {
+  for (const folder of ['projects', 'handoffs'])
+    fs.mkdirSync(path.join(coordDir(root), folder), { recursive: true });
+  writeIfMissing(projectsFile(root), '[]\n');
+  addGitExclude(root);
+};
+
+const openSupervisor = async (context) => {
+  const root = await supervisorRoot();
+
+  if (!root)
+    return;
+
+  const problem = core.supervisorRootProblem(root);
+
+  if (problem) {
+    void vscode.window.showWarningMessage(`Claude Toolkit: ${problem}`);
 
     return;
   }
 
-  await context.globalState.update(SUPERVISOR_FOLDERS, core.withEnabledFolder(supervisorFolders(context), root));
-  fs.mkdirSync(path.join(coordDir(root), 'projects'), { recursive: true });
-  writeIfMissing(projectsFile(root), '[]\n');
-  addGitExclude(root);
-  startSupervisor(context, root);
+  if (isEnabled(context, root)) {
+    void vscode.window.showWarningMessage('Claude Toolkit: claudeToolkit.supervisorRoot names a folder that runs a project coordinator; set it to the folder that holds your projects.');
+
+    return;
+  }
+
+  const sessionName = core.supervisorSessionName(root);
+  const ownTab = tabsBySession.get(sessionName);
+
+  if (ownTab && vscode.window.terminals.includes(ownTab)) {
+    ownTab.show();
+
+    return;
+  }
+
+  if (sessionsView?.focusRunning(sessionName))
+    return;
+
+  prepareSupervisorBoard(root);
+
+  const { claudePath, pluginDir } = settings(context);
+  const args = core.supervisorArgs({ rootFolder: root, pluginDir, sessionRecord: readSessionRecord(root, sessionName) });
+
+  openTab({ name: core.SUPERVISOR_TAB, sessionName, args, folder: root, claudePath, role: 'supervisor' });
+  watchSupervisorRequests(context, root, tabsBySession.get(sessionName));
 };
 
 const projectFolder = () => vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -496,12 +559,6 @@ const withFolder = (action) => () => {
 };
 
 const startEnabled = (context, folder) => {
-  if (isSupervisor(context, folder)) {
-    startSupervisor(context, folder);
-
-    return;
-  }
-
   if (!isEnabled(context, folder)) {
     void vscode.window.showWarningMessage('Claude Toolkit: this folder is not enabled. Run "Toolkit: Enable coordinator in this folder".');
 
@@ -557,11 +614,30 @@ const forgetClosedChat = (context, terminal) => {
     storeChats(context, (chats) => core.withoutChat(chats, name));
 };
 
+const startHandoff = (context, folder) => {
+  const key = core.handoffStateKey(folder);
+  const entry = context.globalState.get(key);
+
+  if (entry === undefined)
+    return;
+
+  context.globalState.update(key, undefined).then(undefined, (error) => output.appendLine(`Cannot clear the handoff for ${folder}: ${error.message}`));
+
+  const notePath = core.freshHandoffNote(entry, Date.now());
+
+  if (!notePath)
+    return;
+
+  const { name } = core.newChatTab(folder, chatTaken);
+
+  openChat(context, folder, name, [...core.plainArgs({ projectFolder: folder, name }), core.handoffPrompt(notePath)]);
+};
+
 const openOnStartup = async (context, folder) => {
   await context.globalState.update(PLAIN_FOLDERS, core.withEnabledFolder(plainFolders(context), folder));
 
-  if (isEnabled(context, folder) || isSupervisor(context, folder)) {
-    void vscode.window.showInformationMessage('Claude Toolkit: this folder starts the coordinator or the supervisor, which takes precedence over the plain Claude tab.');
+  if (isEnabled(context, folder)) {
+    void vscode.window.showInformationMessage('Claude Toolkit: this folder starts the coordinator, which takes precedence over the plain Claude tab.');
 
     return;
   }
@@ -572,17 +648,14 @@ const openOnStartup = async (context, folder) => {
 const stopOpening = async (context, folder) => {
   await context.globalState.update(PLAIN_FOLDERS, core.withoutFolder(plainFolders(context), folder));
   await context.globalState.update(ENABLED_FOLDERS, core.withoutFolder(enabledFolders(context), folder));
-  await context.globalState.update(SUPERVISOR_FOLDERS, core.withoutFolder(supervisorFolders(context), folder));
   await context.workspaceState.update(OPEN_CHATS, []);
   void vscode.window.showInformationMessage('Claude Toolkit: Claude will no longer open automatically in this folder.');
 };
 
 const startForMode = (context, folder) => {
-  const mode = core.startMode({ supervisorEnabled: isSupervisor(context, folder), coordinatorEnabled: isEnabled(context, folder), plainEnabled: isPlain(context, folder) });
+  const mode = core.startMode({ coordinatorEnabled: isEnabled(context, folder), plainEnabled: isPlain(context, folder) });
 
-  if (mode === 'supervisor')
-    startSupervisor(context, folder);
-  else if (mode === 'coordinator')
+  if (mode === 'coordinator')
     start(context, folder);
   else if (mode === 'plain')
     startPlain(context, folder);
@@ -609,11 +682,14 @@ const activate = (context) => {
   context.subscriptions.push(
     output,
     vscode.commands.registerCommand('claudeToolkit.enable', withFolder((folder) => enable(context, folder))),
-    vscode.commands.registerCommand('claudeToolkit.enableSupervisor', withFolder((folder) => enableSupervisor(context, folder))),
+    vscode.commands.registerCommand('claudeToolkit.openSupervisor', () => openSupervisor(context)),
     vscode.commands.registerCommand('claudeToolkit.start', withFolder((folder) => startEnabled(context, folder))),
     vscode.commands.registerCommand('claudeToolkit.openOnStartup', withFolder((folder) => openOnStartup(context, folder))),
     vscode.commands.registerCommand('claudeToolkit.stopOpening', withFolder((folder) => stopOpening(context, folder))),
-    vscode.window.onDidCloseTerminal((terminal) => forgetClosedChat(context, terminal)),
+    vscode.window.onDidCloseTerminal((terminal) => {
+      forgetClosedChat(context, terminal);
+      stopSupervisorRequests(terminal);
+    }),
   );
   sessionsView = registerSessionsView(context, tabsBySession, plainTabs, {
     open: withFolder((folder) => newChat(context, folder)),
@@ -632,6 +708,7 @@ const activate = (context) => {
     return;
 
   restoreChats(context, folder);
+  startHandoff(context, folder);
   startForMode(context, folder);
 };
 

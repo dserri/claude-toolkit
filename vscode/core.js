@@ -100,10 +100,7 @@ const restoreChatArgs = ({ projectFolder, name, sessionId }) => {
 
 const tabAlreadyOpen = ({ tracked, openTerminals, name, openNames }) => (tracked !== undefined && openTerminals.includes(tracked)) || openNames.includes(name);
 
-const startMode = ({ supervisorEnabled, coordinatorEnabled, plainEnabled }) => {
-  if (supervisorEnabled)
-    return 'supervisor';
-
+const startMode = ({ coordinatorEnabled, plainEnabled }) => {
   if (coordinatorEnabled)
     return 'coordinator';
 
@@ -121,13 +118,39 @@ const coordinatorArgs = ({ projectFolder, pluginDir }) => [
 
 const supervisorSessionName = (rootFolder) => `${sessionPrefix(rootFolder)}-supervisor`;
 
-const supervisorArgs = ({ rootFolder, pluginDir }) => [
-  ...commonArgs(pluginDir),
-  '--agent', 'toolkit:supervisor',
-  '--disallowedTools', SUPERVISOR_DISALLOWED_TOOLS,
-  '--name', supervisorSessionName(rootFolder),
-  SUPERVISOR_PROMPT,
-];
+const supervisorArgs = ({ rootFolder, pluginDir, sessionRecord }) => {
+  const sessionId = recordedSessionId(sessionRecord);
+  const fixed = [...commonArgs(pluginDir), '--agent', 'toolkit:supervisor', '--disallowedTools', SUPERVISOR_DISALLOWED_TOOLS];
+
+  return sessionId ? ['--resume', sessionId, ...fixed] : [...fixed, '--name', supervisorSessionName(rootFolder), SUPERVISOR_PROMPT];
+};
+
+const supervisorRootProblem = (root) => {
+  const problem = 'Set claudeToolkit.supervisorRoot to the absolute path of an existing folder holding your projects.';
+
+  if (typeof root !== 'string' || !path.isAbsolute(root))
+    return problem;
+
+  try {
+    return fs.statSync(root).isDirectory() ? undefined : problem;
+  } catch {
+    return problem;
+  }
+};
+
+const handoffPrompt = (notePath) => `Read the handoff note at ${notePath} and work on the issue it describes with me.`;
+
+const HANDOFF_TTL_MS = 120_000;
+
+const handoffStateKey = (folder) => `pendingHandoff:${folderKey(folder)}`;
+
+const freshHandoffNote = (entry, now) => {
+  const fresh = typeof entry?.notePath === 'string' && Number.isFinite(entry.at) && now - entry.at >= 0 && now - entry.at <= HANDOFF_TTL_MS;
+
+  return fresh ? entry.notePath : undefined;
+};
+
+const isSameFolder = (first, second) => typeof first === 'string' && typeof second === 'string' && first !== '' && second !== '' && folderKey(first) === folderKey(second);
 
 const newWorkerArgs = ({ projectFolder, pluginDir, name }) => [
   ...commonArgs(pluginDir),
@@ -241,6 +264,7 @@ const resumeRequestWorker = ({ request, parked }) => {
 
 const WORKER_ACTIONS = ['open', 'close', 'park', 'grant'];
 const OPEN_CLOSE_ACTIONS = ['open', 'close'];
+const PROJECT_ACTIONS = ['open', 'close', 'handoff'];
 
 const requestedAction = (request, name, actions) => {
   if (request === null || typeof request !== 'object' || Array.isArray(request) || request.name !== name)
@@ -390,14 +414,14 @@ const findProject = (projectsJson, name) => {
   return { entry: matches[0] };
 };
 
-const validateProjectRequest = ({ fileName, content, projectsJson, resolveInRoot, isGitRepo, briefExists }) => {
+const validateProjectRequest = ({ fileName, content, projectsJson, resolveInRoot, isGitRepo, briefExists, noteExists }) => {
   const fileMatch = REQUEST_FILE.exec(fileName);
   const name = fileMatch?.[1];
 
   if (!fileMatch || !status.SESSION_NAME_PART.test(name))
     return { ok: false, reason: `The request file name ${JSON.stringify(fileName)} is not <name>.json with a valid project name.` };
 
-  const parsed = parseRequest(content, name, OPEN_CLOSE_ACTIONS);
+  const parsed = parseRequest(content, name, PROJECT_ACTIONS);
 
   if (!parsed.ok)
     return parsed;
@@ -419,6 +443,9 @@ const validateProjectRequest = ({ fileName, content, projectsJson, resolveInRoot
 
   if (!isGitRepo(folder))
     return { ok: false, name, reason: `Project ${name}: ${entry.path} is not a git repository.` };
+
+  if (parsed.action === 'handoff' && !noteExists(name))
+    return { ok: false, name, reason: `.coord/handoffs/${name}.md does not exist.` };
 
   if (parsed.action === 'open' && !briefExists(name))
     return { ok: false, name, reason: `.coord/projects/${name}/brief.md does not exist.` };
@@ -529,7 +556,12 @@ module.exports = {
   isChatName,
   keptChats,
   newChatTab,
+  freshHandoffNote,
+  handoffPrompt,
+  handoffStateKey,
+  isSameFolder,
   supervisorArgs,
+  supervisorRootProblem,
   supervisorLink,
   supervisorSessionName,
   validateProjectRequest,

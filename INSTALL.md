@@ -8,7 +8,7 @@ There are three parts. Install **Part 1** for the session view; add **Part 2** o
 |---|---|---|
 | 1. Claude sessions | "Claude sessions" view with colour-coded status of every Claude session, status-bar count, `Ctrl+Alt+N` to jump to waiting sessions, click to focus a session in any VS Code window, `STATUS:` line in every session, optional automatic Claude tab when a folder opens | VS Code extension link + status hooks |
 | 2. Coordinator | A coordinator session per project that creates and briefs worker sessions | Part 1 + enabling the coordinator per folder |
-| 3. Supervisor | A supervisor session in a folder holding several projects, opening and briefing each project's coordinator in its own window | Part 2 + enabling the supervisor in the parent folder |
+| 3. Supervisor | A supervisor session in a folder holding several projects, opening and briefing each project's coordinator in its own window | Part 2 + "Toolkit: Open supervisor" with the `supervisorRoot` setting |
 
 ## Prerequisites
 
@@ -76,7 +76,7 @@ Requires Part 1. In the project folder: Command Palette → "Toolkit: Enable coo
 
 ## Part 3: Supervisor (optional)
 
-Requires Part 2. Open the folder that holds your projects (for example `P:\repos` or `P:\repos\<client>`), then Command Palette → "Toolkit: Enable supervisor in this folder". It records the folder on this machine, creates `.coord/projects.json` and opens a `supervisor` tab, which reopens with the folder from then on. Tell it the goal; it proposes the impacted projects, and for each you agree `tests` (`heavy` or `light`) and `open` (`window`). Each agreed project opens in a new VS Code window with its coordinator.
+Requires Part 2. In any VS Code window: Command Palette → "Toolkit: Open supervisor". The first time, pick the folder that holds your projects (for example `P:\repos` or `P:\repos\<client>`); it is saved as the machine setting `claudeToolkit.supervisorRoot`. The command creates `<root>/.coord/projects.json` and opens a `supervisor` tab in the current window. Tell it the goal; it proposes the impacted projects, and for each you agree `tests` (`heavy` or `light`) and `open` (`window`). Each agreed project opens in a new VS Code window with its coordinator. For an issue in one repository it hands off instead: the repository opens in a new window with a plain Claude tab that reads the supervisor's note.
 
 Verify: the `supervisor` tab answers with a summary of an empty board, and asking it to run a shell command is refused. See README.md for the hard block and the board.
 
@@ -91,6 +91,7 @@ All machine-scoped, under `claudeToolkit.` in VS Code settings:
 | `stuckMinutes` | `15` | Minutes without events before a working session shows as possibly stuck (read-only tool calls such as Read or Grep produce no events) |
 | `claudePath` | `claude` from `PATH` | Claude Code executable |
 | `pluginDir` | `<clone>/plugins/toolkit` | Toolkit plugin folder (coordinator, workers and supervisor) |
+| `supervisorRoot` | empty | Folder holding your projects, where the supervisor runs; empty: "Toolkit: Open supervisor" asks for it once |
 
 ## Updating
 

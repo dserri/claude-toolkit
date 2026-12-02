@@ -170,7 +170,7 @@ test('the extension adds only native, labelled VS Code UI: commands, settings an
   assert.deepEqual(Object.keys(extension.contributes).sort(), ['commands', 'configuration', 'keybindings', 'menus', 'views', 'viewsContainers']);
   assert.deepEqual(commands.map((command) => command.title), [
     'Toolkit: Enable coordinator in this folder',
-    'Toolkit: Enable supervisor in this folder',
+    'Toolkit: Open supervisor',
     'Toolkit: Start coordinator',
     'Toolkit: Open Claude here on startup',
     'Toolkit: Stop opening Claude here',
@@ -257,9 +257,10 @@ test('the request shapes in the supervisor prompt are the ones the extension acc
   const shapes = [...new Set([...readAgent('supervisor').matchAll(/containing exactly `(\{[^`]*\})`/g)].map((match) => match[1]))].map((shape) => shape.replaceAll('<name>', 'api'));
   const projectsJson = JSON.stringify([{ name: 'api', path: 'api', role: 'API', state: 'active', tests: 'light', open: 'window' }]);
 
-  assert.equal(shapes.length, 2);
+  assert.equal(shapes.length, 3);
   for (const content of shapes)
-    assert.equal(core.validateProjectRequest({ fileName: 'api.json', content, projectsJson, resolveInRoot: (relativePath) => join(root, relativePath), isGitRepo: () => true, briefExists: () => true }).ok, true, content);
+    assert.equal(core.validateProjectRequest({ fileName: 'api.json', content, projectsJson, resolveInRoot: (relativePath) => join(root, relativePath), isGitRepo: () => true, briefExists: () => true, noteExists: () => true }).ok, true, content);
+  assert.match(readAgent('supervisor'), /"Toolkit: Open supervisor"/);
 });
 
 test('the toolkit version is semver and has the newest changelog entry', () => {

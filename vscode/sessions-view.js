@@ -339,6 +339,19 @@ class SessionsProvider {
       terminal.show(false);
   }
 
+  focusRunning(sessionName) {
+    this.refresh();
+
+    const session = this.allSessions.find((candidate) => candidate.name === sessionName);
+
+    if (!session || status.clickAction(this.location(session)) === 'message')
+      return false;
+
+    this.focus(session);
+
+    return true;
+  }
+
   focus(session) {
     if (session.status === 'parked') {
       this.showParked(session);
@@ -545,7 +558,7 @@ const registerSessionsView = (context, tabsBySession, plainTabs, chats, board) =
 
   void provider.publishWindow();
 
-  return { publishWindow: () => provider.publishWindow() };
+  return { publishWindow: () => provider.publishWindow(), focusRunning: (sessionName) => provider.focusRunning(sessionName) };
 };
 
 module.exports = { registerSessionsView };

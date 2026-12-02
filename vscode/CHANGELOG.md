@@ -2,6 +2,12 @@
 
 Each release of the toolkit (this extension, the plugin and the status hooks) gets a version here. After `git pull`, reload VS Code: the extension shows the new version once, and the "Claude sessions" view shows it next to its title.
 
+## 1.1.0 - 2026-12-02
+
+- Supervisor from any window: "Toolkit: Open supervisor" opens the supervisor tab in the current window, rooted at the new machine setting `claudeToolkit.supervisorRoot` (asked for once). Only one supervisor runs: a second open brings its window to the front. It resumes its last conversation.
+- Handoff: for an issue in one repository the supervisor writes a note and the repository opens in a new window with a plain Claude tab that reads it; no coordinator unless you ask.
+- Removed "Toolkit: Enable supervisor in this folder" and the supervisor autostart in a root window. A root enabled with 1.0.0 keeps its board: open it with the new command.
+
 ## 1.0.0 - 2026-12-02
 
 First versioned release.

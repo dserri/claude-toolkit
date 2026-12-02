@@ -9,7 +9,7 @@ Private Claude Code plugin marketplace (`claude-toolkit`) with one plugin, `tool
 | `.claude-plugin/marketplace.json` | Marketplace catalogue; plugins are listed by relative `source` |
 | `plugins/toolkit/.claude-plugin/plugin.json` | Plugin manifest; no `version`, so each pushed commit reaches the sessions (releases are named by the toolkit version, see Rules) |
 | `plugins/toolkit/agents/` | `coordinator`, `worker` and `supervisor` agents; their prompts define the board protocols |
-| `plugins/toolkit/hooks/` | SessionStart hook (collab team-mailbox pull for the coordinator only, session records for coordinators and workers) and `supervisor-guard.mjs` (PreToolUse, denies the supervisor's writes outside `<root>/.coord/`) |
+| `plugins/toolkit/hooks/` | SessionStart hook (collab team-mailbox pull for the coordinator only, session records for coordinators, workers and the supervisor) and `supervisor-guard.mjs` (PreToolUse, denies the supervisor's writes outside `<root>/.coord/`) |
 | `vscode/` | VS Code extension, plain CommonJS with no dependencies or build: `core.js` and `status-core.js` (pure logic, tested), `extension.js` and `sessions-view.js` (VS Code glue) |
 | `status/` | Session status: `status-hook.mjs` (user-level async hook for every interactive session, writes `~/.agent-status/sessions/*.jsonl`), `turn-status-hook.mjs` (sync start-up hook adding the `STATUS:` line instruction) and `install.mjs` (adds/removes their entries in `~/.claude/settings.json` after a backup) |
 | `vscode/CHANGELOG.md` | Release notes, newest first, one `## <version> - <date>` entry per release; shown in the extension's Changelog tab and by the update notice |

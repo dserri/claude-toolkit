@@ -6,6 +6,8 @@ import { text } from 'node:stream/consumers';
 
 const COORDINATOR_AGENT = 'toolkit:coordinator';
 const WORKER_AGENT = 'toolkit:worker';
+const SUPERVISOR_AGENT = 'toolkit:supervisor';
+const RECORDED_AGENTS = [COORDINATOR_AGENT, WORKER_AGENT, SUPERVISOR_AGENT];
 const PULL_TIMEOUT_MS = 60_000;
 const SESSION_NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,7 +68,7 @@ const readInput = async () => {
 
 const input = await readInput();
 
-if (input.agent_type === WORKER_AGENT || input.agent_type === COORDINATOR_AGENT)
+if (RECORDED_AGENTS.includes(input.agent_type))
   recordSession(input);
 
 if (input.agent_type === COORDINATOR_AGENT && input.source === 'startup') {

@@ -3,7 +3,7 @@
   "displayName": "Claude Toolkit",
   "description": "Opens a Claude Code supervisor, project coordinators and their worker sessions as named editor tabs, and shows the status of every Claude session.",
   "publisher": "dserri",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "engines": {
     "vscode": "^1.90.0"
@@ -19,8 +19,8 @@
         "title": "Toolkit: Enable coordinator in this folder"
       },
       {
-        "command": "claudeToolkit.enableSupervisor",
-        "title": "Toolkit: Enable supervisor in this folder"
+        "command": "claudeToolkit.openSupervisor",
+        "title": "Toolkit: Open supervisor"
       },
       {
         "command": "claudeToolkit.start",
@@ -166,6 +166,12 @@
           "scope": "machine",
           "default": "",
           "description": "Path to the toolkit plugin folder. Empty uses plugins/toolkit next to this extension's real folder."
+        },
+        "claudeToolkit.supervisorRoot": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path of the folder holding your projects, where the supervisor runs. Empty: \"Toolkit: Open supervisor\" asks for it once."
         },
         "claudeToolkit.stuckMinutes": {
           "type": "number",

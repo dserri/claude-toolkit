@@ -383,9 +383,9 @@ describe('supervisor', () => {
     });
   });
 
-  test('a coordinator or project request accepts only open and close', () => {
+  test('a coordinator request accepts only open and close, a project request also handoff', () => {
     assert.match(core.validateRequest({ fileName: 'coordinator.json', content: '{"name":"coordinator","action":"park"}', openTabs: [], briefExists: () => true }).reason, /"open" or "close".$/);
-    assert.match(validateProject({ content: '{"name":"api","action":"grant"}' }).reason, /"open" or "close".$/);
+    assert.match(validateProject({ content: '{"name":"api","action":"grant"}' }).reason, /"open", "close" or "handoff".$/);
   });
 
   test('a project folder resolves inside the root, never through a link out of it or into the board', (t) => {
@@ -431,4 +431,11 @@ test('the version notice names a new or changed version once, and nothing when i
   assert.equal(core.versionNotice({ previous: undefined, current: '1.0.0' }), 'Claude Toolkit 1.0.0 is loaded.');
   assert.equal(core.versionNotice({ previous: '1.0.0', current: '1.1.0' }), 'Claude Toolkit 1.1.0 is loaded (was 1.0.0).');
   assert.equal(core.versionNotice({ previous: '1.1.0', current: '1.1.0' }), undefined);
+});
+
+test('the supervisor root and a coordinator folder are the same folder only by folder key', () => {
+  assert.equal(core.isSameFolder(join('P:', 'repos'), join('P:', 'repos', '.')), true);
+  assert.equal(core.isSameFolder(join('P:', 'repos'), join('P:', 'repos', 'api')), false);
+  for (const root of ['', undefined, null])
+    assert.equal(core.isSameFolder(join('P:', 'repos'), root), false, String(root));
 });

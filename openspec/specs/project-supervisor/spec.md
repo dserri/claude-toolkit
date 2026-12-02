@@ -8,12 +8,17 @@ Lets the developer run work that spans several projects through one supervisor s
 
 ### Requirement: Supervisor role
 
-The plugin SHALL provide a `supervisor` agent that runs from a folder holding several projects. It SHALL find candidate git repositories at depth 1 or 2, agree the impacted projects with the developer, each with `tests` (`heavy` or `light`) and `open` (`window` by default, or `same`), then write each project's brief and an open request. It SHALL talk only to coordinators, never to workers.
+The plugin SHALL provide a `supervisor` agent rooted at a folder holding several projects. It SHALL find candidate git repositories at depth 1 or 2 and agree the impacted projects with the developer. For a cross-project goal it SHALL agree each project's `tests` and `open`, then write its brief and an open request; for an issue in one repository it SHALL confirm the repository, then write a handoff note and a handoff request. It SHALL talk only to coordinators, never to workers.
 
 #### Scenario: Developer gives a cross-project goal
 
 - **WHEN** the developer tells the supervisor a goal
 - **THEN** it lists candidate projects, agrees the impacted ones with their `tests` and `open` values, and only then writes `projects.json`, each brief and each open request
+
+#### Scenario: Developer describes an issue in one repository
+
+- **WHEN** the developer describes an issue that belongs to one repository and confirms the repository the supervisor proposes
+- **THEN** the supervisor writes its `projects.json` entry, `handoffs/<name>.md` and a handoff request, and opens no coordinator unless the developer asks for one
 
 #### Scenario: Worker needs another project
 
@@ -22,7 +27,7 @@ The plugin SHALL provide a `supervisor` agent that runs from a folder holding se
 
 ### Requirement: Supervisor board
 
-Supervisor state SHALL live in `<root>/.coord/`: `projects.json` (`[{ name, path, role, state, tests, open }]`, `path` relative to the root), `projects/<name>/brief.md`, `requests/<name>.json`, `test-slot.md` and `log.md`. When the root is a git repository, `.coord/` SHALL be excluded through `.git/info/exclude`.
+Supervisor state SHALL live in `<root>/.coord/`: `projects.json` (`[{ name, path, role, state, tests, open }]`, `path` relative to the root), `projects/<name>/brief.md`, `handoffs/<name>.md`, `requests/<name>.json`, `sessions/`, `test-slot.md` and `log.md`. When the root is a git repository, `.coord/` SHALL be excluded through `.git/info/exclude`.
 
 #### Scenario: Board shape
 
