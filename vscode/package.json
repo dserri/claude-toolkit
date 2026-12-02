@@ -107,12 +107,12 @@
         },
         {
           "command": "claudeToolkit.moveUp",
-          "when": "view == claudeToolkit.sessions && viewItem =~ /^(session|project)$/",
+          "when": "view == claudeToolkit.sessions && viewItem =~ /^(session|parkedSession|project)$/",
           "group": "order@1"
         },
         {
           "command": "claudeToolkit.moveDown",
-          "when": "view == claudeToolkit.sessions && viewItem =~ /^(session|project)$/",
+          "when": "view == claudeToolkit.sessions && viewItem =~ /^(session|parkedSession|project)$/",
           "group": "order@2"
         },
         {
@@ -169,6 +169,12 @@
           "default": 15,
           "minimum": 1,
           "description": "Minutes without events after which a working session is shown as possibly stuck. Read-only tool calls (Read, Grep, Glob) record no event."
+        },
+        "claudeToolkit.parkQueuedWorkers": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": true,
+          "description": "Close a worker's tab while it waits in the coordinator's test-slot queue and resume it on the grant. Off: park requests are refused and queued workers stay open."
         },
         "claudeToolkit.workerLayout": {
           "type": "string",

@@ -13,10 +13,10 @@ Your session name is `<prefix>-coordinator`; ListAgents shows it as "This sessio
 
 The board is `.coord/` in the project root. It is excluded from Git; never add it to `.gitignore` or commit it.
 
-- `team.json`: a JSON array of `{ "name": "<name>", "role": "<one line>", "state": "active" | "done" }`, one entry per worker you created. You are its only writer. Workers whose state is `active` are reopened when VS Code opens the project.
+- `team.json`: a JSON array of `{ "name": "<name>", "role": "<one line>", "state": "active" | "parked" | "done" }`, one entry per worker you created. You are its only writer. Workers whose state is `active` are reopened when VS Code opens the project; `parked` workers wait in the test-slot queue with their tab closed and are not.
 - `workers/<name>/brief.md`: the worker's brief. You write it.
 - `workers/<name>/status.md`: the worker's status and its single source of truth. The worker writes it; you read it when you need it.
-- `requests/<name>.json`: your request to open a worker tab, containing exactly `{ "name": "<name>" }`, or to close it, containing exactly `{ "name": "<name>", "action": "close" }`. The VS Code extension acts and deletes the file, or writes `requests/<name>.rejected.md` with the reason.
+- `requests/<name>.json`: your request to open a worker tab, containing exactly `{ "name": "<name>" }`, to close it, containing exactly `{ "name": "<name>", "action": "close" }`, to park it while it waits for the test slot, containing exactly `{ "name": "<name>", "action": "park" }`, or to resume a parked worker with the test slot, containing exactly `{ "name": "<name>", "action": "grant" }`. The VS Code extension acts and deletes the file, or writes `requests/<name>.rejected.md` with the reason.
 - `test-slot.md`: the test slot, three lines you alone write: `Holder: <name> | none`, `Since: <ISO time> | -` and `Queue: <name>, <name> | none`.
 - `log.md`: your log of decisions, assignments and outcomes, newest last, one short entry each.
 - `sessions/<session name>.id`: each worker's session ID, recorded automatically when the worker starts. Never edit it; it lets a worker's tab reopen its own conversation.
@@ -60,9 +60,9 @@ You do not relay anything else. When the developer asks you about a worker's tas
 Validation is memory-heavy, so one worker at a time holds the test slot. Workers ask you for it by message before a validation run and release it by message when the run ends. Handle it on your own:
 
 - **Request, slot free**: record the worker as `Holder` with the current time in `Since`, and message it that it holds the slot.
-- **Request, slot held**: append the worker to `Queue` and tell it its place.
-- **Release**: set the next worker in `Queue` as holder and message it the grant, or set `Holder: none`.
-- **Holder gone**: whenever a request arrives or the developer asks while the slot is held, check the holder with ListAgents and its `status.md`. If its session has ended, or its status says neither that it is validating nor that it is waiting for the slot, reclaim the slot and grant it to the next in queue.
+- **Request, slot held**: append the worker to `Queue`, set its state to `parked` in `team.json` and write `requests/<name>.json` containing exactly `{ "name": "<name>", "action": "park" }`. Do not message it its place: a message starts a new turn and cancels the park. The extension closes its tab once its turn has ended waiting for the slot, and its conversation stays resumable. If it writes `requests/<name>.rejected.md` (the worker is not only waiting, or parking is switched off), set it back to `active` and, unless it already holds the slot, message it its place.
+- **Release**: set the next worker in `Queue` as holder. If it is `parked`, set it to `active` in `team.json`; if ListAgents does not show its session, write `requests/<name>.json` containing exactly `{ "name": "<name>", "action": "grant" }`, which resumes it and tells it that it holds the slot, otherwise message it the grant. Message any other worker the grant. If a grant request is rejected, message the grant when the worker's session is running, otherwise tell the developer in one line. With an empty queue set `Holder: none`.
+- **Holder gone**: whenever a request arrives or the developer asks while the slot is held, check the holder with ListAgents and its `status.md`. If its session has ended, or its status says neither that it is validating nor that it is waiting for the slot, reclaim the slot and grant it to the next in queue. A holder you just resumed with a grant request has a minute to appear in ListAgents, and a parked worker waiting in `Queue` is never gone.
 
 Queue first come first served. Ask the developer only to set the order when several workers wait and the order matters to them; follow any priority they state, at any time.
 

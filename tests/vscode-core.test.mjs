@@ -299,3 +299,30 @@ describe('closeDecision', () => {
     assert.equal(decide([at(-9000, 'SessionStart'), at(1000, 'UserPromptSubmit', { promptId: 'p2' })]), 'cancel');
   });
 });
+
+test('the shape rejection names every accepted action, and parking defaults to on', () => {
+  assert.match(validate({ content: '{"name":"tester","action":"sleep"}' }).reason, /"open", "close", "park" or "grant"/);
+  assert.deepEqual(validate({ content: '{"name":"tester","action":"park"}' }), { ok: true, name: 'tester', action: 'park' });
+});
+
+test('a grant is checked for an open tab before the brief and the recorded session', () => {
+  const grant = (overrides) => validate({ content: '{"name":"tester","action":"grant"}', sessionRecorded: () => true, ...overrides });
+
+  assert.match(grant({ openTabs: ['tester'], briefExists: () => false, sessionRecorded: () => false }).reason, /already running/);
+  assert.match(grant({ briefExists: () => false, sessionRecorded: () => false }).reason, /brief\.md does not exist/);
+  assert.match(grant({ sessionRecorded: () => false }).reason, /no recorded session/);
+  assert.deepEqual(grant({}), { ok: true, name: 'tester', action: 'grant' });
+});
+
+test('an open request does not consult the session record', () => {
+  assert.deepEqual(validate({ sessionRecorded: () => false }), { ok: true, name: 'tester', action: 'open' });
+});
+
+test('the slot holder is read from test-slot.md as a session name, or null', () => {
+  const holder = (slotText) => core.slotHolder({ projectFolder, slotText });
+
+  assert.equal(holder('Holder: tester\nSince: 2026-12-02T10:00:00Z\nQueue: none\n'), 'rehlko-portal-tester');
+  assert.equal(holder('Holder: tester\r\nSince: -\r\nQueue: none\r\n'), 'rehlko-portal-tester');
+  for (const slotText of [undefined, '', 'Holder: none\nSince: -\nQueue: none\n', 'Holder:\nSince: -\n', 'Holder: Tester\n', 'Holder: ../x\n', 'Holder: coordinator\n', 'Queue: tester\n'])
+    assert.equal(holder(slotText), null, JSON.stringify(slotText));
+});

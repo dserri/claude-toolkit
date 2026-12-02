@@ -40,6 +40,8 @@ const openTabNames = () => vscode.window.terminals.map((terminal) => terminal.na
 
 const tabsBySession = new Map();
 const plainTabs = new WeakMap();
+let parkedWorkers = [];
+let slotHolderSession = null;
 
 const openTab = ({ name, sessionName, args, folder, claudePath, role }) => {
   const layout = vscode.workspace.getConfiguration('claudeToolkit').get('workerLayout', 'beside');
@@ -86,6 +88,51 @@ const readActiveWorkers = (folder) => {
   }
 };
 
+const readBoardFile = (folder, fileName) => {
+  const file = path.join(coordDir(folder), fileName);
+
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : undefined;
+};
+
+const refreshBoard = (folder) => {
+  let parked;
+
+  try {
+    const slotText = readBoardFile(folder, 'test-slot.md');
+
+    slotHolderSession = core.slotHolder({ projectFolder: folder, slotText });
+    parked = core.parkedWorkers({ projectFolder: folder, teamJson: readBoardFile(folder, 'team.json') ?? '[]', slotText });
+  } catch (error) {
+    output.appendLine(`Cannot read the board for the test slot and parked workers: ${error.message}`);
+  }
+
+  if (parked !== undefined)
+    parkedWorkers = parked;
+
+  void sessionsView?.publishWindow();
+};
+
+const resumeParked = (context, folder, name) => {
+  if (!parkedWorkers.some((entry) => entry.name === name))
+    return;
+
+  const { claudePath, pluginDir } = settings(context);
+  const args = core.resumeWorkerArgs({ projectFolder: folder, pluginDir, name, sessionRecord: readSessionRecord(folder, name) });
+
+  openTab({ name, sessionName: core.workerSessionName(folder, name), args, folder, claudePath, role: 'worker' });
+};
+
+const watchBoard = (context, folder) => {
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(coordDir(folder), '{team.json,test-slot.md}'));
+  const onChange = () => refreshBoard(folder);
+
+  watcher.onDidCreate(onChange);
+  watcher.onDidChange(onChange);
+  watcher.onDidDelete(onChange);
+  context.subscriptions.push(watcher);
+  refreshBoard(folder);
+};
+
 const rejectRequest = (requestsDir, fileName, result) => {
   const noteName = result.name ? `${result.name}.rejected.md` : `request-${Date.now()}.rejected.md`;
 
@@ -102,6 +149,11 @@ const sessionEvents = (folder, name) => {
   return sessionId ? core.readStatusEvents(() => fs.readFileSync(statusEventsFile(sessionId), 'utf8')) : [];
 };
 
+const CANCELLED_REASONS = {
+  close: (name) => `${name} is still active (a question, the test slot, background tasks or a new turn), so its tab stays open.`,
+  park: (name) => `${name} is not only waiting for the test slot (a question, a finished turn, background tasks or a new turn), so its tab stays open.`,
+};
+
 const checkPendingCloses = () => {
   for (const [sessionName, pending] of pendingCloses) {
     if (pending.terminal.exitStatus !== undefined || !vscode.window.terminals.includes(pending.terminal)) {
@@ -109,7 +161,7 @@ const checkPendingCloses = () => {
       continue;
     }
 
-    const decision = core.closeDecision({ events: sessionEvents(pending.folder, pending.name), requestedAt: pending.requestedAt, now: Date.now() });
+    const decision = core.closeDecision({ events: sessionEvents(pending.folder, pending.name), requestedAt: pending.requestedAt, now: Date.now(), action: pending.action });
 
     if (decision === 'wait')
       continue;
@@ -117,10 +169,10 @@ const checkPendingCloses = () => {
     pendingCloses.delete(sessionName);
 
     if (decision === 'close') {
-      output.appendLine(`Closing ${pending.name}: its turn has ended.`);
+      output.appendLine(`Closing ${pending.name} (${pending.action}): its turn has ended.`);
       pending.terminal.dispose();
     } else {
-      rejectRequest(pending.requestsDir, `${pending.name}.json`, { name: pending.name, reason: `${pending.name} is still active (a question, the test slot, background tasks or a new turn), so its tab stays open.` });
+      rejectRequest(pending.requestsDir, `${pending.name}.json`, { name: pending.name, reason: CANCELLED_REASONS[pending.action](pending.name) });
     }
   }
 
@@ -130,17 +182,17 @@ const checkPendingCloses = () => {
   }
 };
 
-const requestClose = (folder, name, requestsDir) => {
+const requestClose = (folder, name, requestsDir, action) => {
   const sessionName = core.workerSessionName(folder, name);
   const terminal = tabsBySession.get(sessionName);
 
   if (!terminal || !vscode.window.terminals.includes(terminal)) {
-    output.appendLine(`Close ${name}: no tab is open, nothing to do.`);
+    output.appendLine(`${action} ${name}: no tab is open, nothing to do.`);
 
     return;
   }
 
-  pendingCloses.set(sessionName, { folder, name, terminal, requestsDir, requestedAt: Date.now() });
+  pendingCloses.set(sessionName, { folder, name, terminal, requestsDir, action, requestedAt: Date.now() });
   checkPendingCloses();
 
   if (pendingCloses.size > 0 && !closeTimer)
@@ -163,6 +215,8 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
     content,
     openTabs: openTabNames(),
     briefExists: (name) => fs.existsSync(path.join(coordDir(folder), 'workers', name, 'brief.md')),
+    sessionRecorded: (name) => core.recordedSessionId(readSessionRecord(folder, name)) !== undefined,
+    parkingEnabled: vscode.workspace.getConfiguration('claudeToolkit').get('parkQueuedWorkers', true),
   });
 
   if (result.incomplete && waitForWrite) {
@@ -173,7 +227,7 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
 
   fs.rmSync(file, { force: true });
 
-  if (result.action === 'open')
+  if (result.action === 'open' || result.action === 'grant')
     pendingCloses.delete(core.workerSessionName(folder, result.name));
 
   if (!result.ok) {
@@ -184,15 +238,16 @@ const handleRequest = (context, folder, file, { waitForWrite }) => {
 
   fs.rmSync(path.join(requestsDir, `${result.name}.rejected.md`), { force: true });
 
-  if (result.action === 'close') {
-    requestClose(folder, result.name, requestsDir);
+  if (result.action === 'close' || result.action === 'park') {
+    requestClose(folder, result.name, requestsDir, result.action);
 
     return;
   }
 
   const { claudePath, pluginDir } = settings(context);
   const sessionRecord = readSessionRecord(folder, result.name);
-  const args = core.requestedWorkerArgs({ projectFolder: folder, pluginDir, name: result.name, sessionRecord });
+  const workerArgs = result.action === 'grant' ? core.grantWorkerArgs : core.requestedWorkerArgs;
+  const args = workerArgs({ projectFolder: folder, pluginDir, name: result.name, sessionRecord });
 
   openTab({ name: result.name, sessionName: core.workerSessionName(folder, result.name), args, folder, claudePath, role: 'worker' });
 };
@@ -228,6 +283,7 @@ const start = (context, folder) => {
 
   if (!watching) {
     watchRequests(context, folder);
+    watchBoard(context, folder);
     watching = true;
   }
 };
@@ -382,6 +438,10 @@ const activate = (context) => {
   sessionsView = registerSessionsView(context, tabsBySession, plainTabs, {
     open: withFolder((folder) => newChat(context, folder)),
     recordSession: (name, sessionId) => storeChats(context, (chats) => core.withChatSession(chats, name, sessionId)),
+  }, {
+    parked: () => parkedWorkers,
+    holder: () => slotHolderSession,
+    resume: (name) => resumeParked(context, projectFolder(), name),
   });
 
   const folder = projectFolder();

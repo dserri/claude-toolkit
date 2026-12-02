@@ -6,10 +6,18 @@ const STATUS = {
   working: { rank: 3, label: 'working', color: 'charts.green' },
   background: { rank: 3, label: 'working in background', color: 'charts.blue' },
   slot: { rank: 3, label: 'waiting for the test slot', color: 'charts.purple' },
+  parked: { rank: 3, label: 'parked for the test slot', color: 'charts.purple' },
+  testing: { rank: 3, label: 'holds the test slot', color: 'charts.purple' },
   idle: { rank: 4, label: 'idle', color: 'disabledForeground' },
 };
 
 const WAITING = new Set(['permission', 'question']);
+const WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const CHAT_NAME = /^claude(-\d+)?$/;
+
+const isChatName = (name) => typeof name === 'string' && CHAT_NAME.test(name);
+
+const isWorkerName = (name) => typeof name === 'string' && WORKER_NAME.test(name) && name !== 'coordinator' && !isChatName(name);
 
 const parseEvents = (text) => text
   .split('\n')
@@ -155,7 +163,25 @@ const formatDuration = (milliseconds) => {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
 };
 
+const ordinal = (place) => {
+  const lastTwo = place % 100;
+  const suffix = lastTwo >= 11 && lastTwo <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' })[place % 10] ?? 'th';
+
+  return `${place}${suffix}`;
+};
+
+const parkedDescription = (card) => (card.place === null ? STATUS.parked.label : `${STATUS.parked.label} · ${ordinal(card.place)} in queue`);
+
+const parkedNotice = (card) => {
+  const queue = card.place === null ? 'not in the test-slot queue' : `${ordinal(card.place)} in the test-slot queue`;
+
+  return `${card.name} is parked, ${queue}; it resumes when the coordinator grants it the test slot.`;
+};
+
 const cardDescription = (session, now) => {
+  if (session.status === 'parked')
+    return parkedDescription(session);
+
   const parts = [STATUS[session.status].label];
 
   if (session.tool && session.status === 'permission')
@@ -256,6 +282,52 @@ const byGroupUrgency = (first, second) => byUrgency(first.top, second.top) || fi
 
 const dropEnded = (sessions, isAlive) => sessions.filter((session) => session.pid === undefined || isAlive(session.pid));
 
+const PARKED_SESSION_NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
+
+const isParkedEntry = (entry) => isWorkerName(entry?.name)
+  && typeof entry.sessionName === 'string'
+  && PARKED_SESSION_NAME.test(entry.sessionName)
+  && (entry.place === null || (Number.isInteger(entry.place) && entry.place > 0));
+
+const parkedCards = ({ windows, sessions, now }) => {
+  const live = new Set(sessions.map((session) => session.name));
+  const cards = new Map();
+
+  for (const window of windows) {
+    const parked = Array.isArray(window.parked) ? window.parked.filter(isParkedEntry) : [];
+
+    for (const entry of parked) {
+      if (live.has(entry.sessionName) || cards.has(entry.sessionName))
+        continue;
+
+      cards.set(entry.sessionName, {
+        id: `parked:${entry.sessionName}`,
+        titled: true,
+        name: entry.sessionName,
+        worker: entry.name,
+        project: folderName(window.folder),
+        status: 'parked',
+        place: entry.place,
+        since: now,
+        lastEventAt: now,
+        windowPid: window.pid,
+      });
+    }
+  }
+
+  return [...cards.values()];
+};
+
+const HOLDER_SHOWN_AS_TESTING = new Set(['slot', 'working', 'background']);
+
+const withSlotHolders = (sessions, windows) => {
+  const holders = new Set(windows.map((window) => window.holder).filter((holder) => typeof holder === 'string' && PARKED_SESSION_NAME.test(holder)));
+
+  return sessions.map((session) => (session.titled && holders.has(session.name) && HOLDER_SHOWN_AS_TESTING.has(session.status)
+    ? { ...session, status: 'testing', background: 0 }
+    : session));
+};
+
 const pruneOrderKeys = (keys, sessions, unreadableIds = new Set()) => {
   const ids = new Set([...sessions.map((session) => session.id), ...unreadableIds].map((id) => `id:${id}`));
 
@@ -347,11 +419,11 @@ const chatWindow = (project, ownPid, windows) => {
 
 const promptedSessionId = (sessions, pid) => sessions.find((session) => session.pid === pid && session.status !== 'idle')?.id;
 
-const CHAT_REQUEST_MS = 60 * 1000;
+const WINDOW_REQUEST_MS = 60 * 1000;
 
-// A chat request counts only when it is recent: a file left behind (a window on an
-// older extension never deletes it, and process ids are reused) must not open a chat.
-const freshChatRequest = (request, now) => Number.isFinite(request?.at) && request.at <= now && now - request.at <= CHAT_REQUEST_MS;
+// A chat or resume request counts only when it is recent: a file left behind (a window on an
+// older extension never deletes it, and process ids are reused) must not act.
+const freshRequest = (request, now) => Number.isFinite(request?.at) && request.at <= now && now - request.at <= WINDOW_REQUEST_MS;
 
 const locationLabel = (location) => {
   if (location.kind === 'here')
@@ -367,6 +439,10 @@ module.exports = {
   STATUS,
   byUrgency,
   cardDescription,
+  parkedCards,
+  parkedNotice,
+  withSlotHolders,
+  stopStatus,
   chatWindow,
   clickAction,
   nextWaiting,
@@ -380,7 +456,9 @@ module.exports = {
   latestPerProcess,
   plainTabRename,
   promptedSessionId,
-  freshChatRequest,
+  freshRequest,
+  isChatName,
+  isWorkerName,
   pruneOrderKeys,
   latestPerTitle,
   liveWindows,

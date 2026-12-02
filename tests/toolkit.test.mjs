@@ -129,6 +129,23 @@ test('the coordinator writes requests in the exact shape the extension accepts',
   assert.match(readAgent('coordinator'), /^- `requests\/<name>\.json`: .*containing exactly `\{ "name": "<name>", "action": "close" \}`/m);
 });
 
+test('the coordinator parks queued workers and resumes them with the slot', () => {
+  const coordinator = readAgent('coordinator');
+
+  assert.match(coordinator, /^- `team\.json`: .*"state": "active" \| "parked" \| "done"/m);
+  assert.match(coordinator, /set its state to `parked` in `team\.json` and write `requests\/<name>\.json` containing exactly `\{ "name": "<name>", "action": "park" \}`/);
+  assert.match(coordinator, /Do not message it its place: a message starts a new turn and cancels the park\./);
+  assert.match(coordinator, /write `requests\/<name>\.json` containing exactly `\{ "name": "<name>", "action": "grant" \}`/);
+  assert.match(coordinator, /a parked worker waiting in `Queue` is never gone/);
+});
+
+test('the worker waits for the slot only when nothing else is left and checks the slot when resumed', () => {
+  const worker = readAgent('worker');
+
+  assert.match(worker, /End that turn only when waiting for the slot is all that is left/);
+  assert.match(worker, /check that `\.coord\/test-slot\.md` names you as `Holder`/);
+});
+
 test('the coordinator closes a done worker without asking and reopens it on a still-active note', () => {
   const coordinator = readAgent('coordinator');
 
@@ -141,9 +158,9 @@ test('the request shapes in the coordinator prompt are the ones the extension ac
   const core = createRequire(import.meta.url)('../vscode/core.js');
   const shapes = [...new Set([...readAgent('coordinator').matchAll(/containing exactly `(\{[^`]*\})`/g)].map((match) => match[1]))].map((shape) => shape.replaceAll('<name>', 'tester'));
 
-  assert.equal(shapes.length, 2);
+  assert.equal(shapes.length, 4);
   for (const content of shapes)
-    assert.equal(core.validateRequest({ fileName: 'tester.json', content, openTabs: [], briefExists: () => true }).ok, true, content);
+    assert.equal(core.validateRequest({ fileName: 'tester.json', content, openTabs: [], briefExists: () => true, sessionRecorded: () => true }).ok, true, content);
 });
 
 test('the extension adds only native, labelled VS Code UI: commands, settings and a tree view, no webview', () => {
@@ -172,6 +189,8 @@ test('the extension adds only native, labelled VS Code UI: commands, settings an
   assert.deepEqual(keybindings, [{ command: 'claudeToolkit.nextWaiting', key: 'ctrl+alt+n', mac: 'cmd+alt+n' }]);
   assert.deepEqual(configuration.properties['claudeToolkit.workerLayout'].enum, ['beside', 'tabs']);
   assert.equal(configuration.properties['claudeToolkit.workerLayout'].default, 'beside');
+  assert.equal(configuration.properties['claudeToolkit.parkQueuedWorkers'].type, 'boolean');
+  assert.equal(configuration.properties['claudeToolkit.parkQueuedWorkers'].default, true);
 
   for (const [key, setting] of Object.entries(configuration.properties)) {
     assert.match(setting.description, /\S{3}/, key);

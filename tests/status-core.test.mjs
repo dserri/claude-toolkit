@@ -92,6 +92,8 @@ test('the palette: warm colours need the developer, cool ones progress on their 
     working: 'charts.green',
     background: 'charts.blue',
     slot: 'charts.purple',
+    parked: 'charts.purple',
+    testing: 'charts.purple',
     idle: 'disabledForeground',
   });
 });
@@ -445,4 +447,45 @@ test('every status has a label and a theme colour', () => {
     assert.match(look.label, /\w/, name);
     assert.match(look.color, /^[a-zA-Z.]+$/, name);
   }
+});
+
+test('parked cards join their project group without making it urgent and keep the order key of the live card', () => {
+  const card = status.parkedCards({
+    windows: [{ pid: 7, folder: 'P:\\repos\\toolkit', sessions: [], pids: [], parked: [{ name: 'api', sessionName: 'toolkit-api', place: 1 }] }],
+    sessions: [],
+    now,
+  })[0];
+  const working = stateOf([at(30, 'UserPromptSubmit', { promptId: 'p1', title: 'toolkit-coordinator', folder: 'toolkit' })]);
+  const [group] = status.groupByProject([card, working]);
+
+  assert.equal(group.project, 'toolkit');
+  assert.equal(group.waiting, 0);
+  assert.equal(status.sessionKey(card), 'toolkit-api');
+  assert.equal(status.groupDescription(group), '2 sessions');
+});
+
+test('a slot-wait stop that also leaves background tasks counts as the slot wait', () => {
+  assert.equal(status.stopStatus({ event: 'Stop', waits: true, background: 2 }), 'slot');
+  assert.equal(status.stopStatus({ event: 'Stop', asks: true, waits: true }), 'question');
+  assert.equal(status.stopStatus({ event: 'Stop', background: 1 }), 'background');
+  assert.equal(status.stopStatus({ event: 'Stop' }), 'finished');
+});
+
+test('the slot holder shows as holding the test slot while it waits, works or runs in background, never over a warm status', () => {
+  const windows = [{ pid: 7, folder: 'P:\\repos\\toolkit', sessions: [], pids: [], holder: 'toolkit-api' }];
+  const session = (status, name = 'toolkit-api') => ({ id: `${name}-${status}`, titled: true, name, status, background: 2, since: 1 });
+  const shown = (list) => status.withSlotHolders(list, windows).map((entry) => entry.status);
+
+  assert.deepEqual(shown(['slot', 'working', 'background'].map((look) => session(look))), ['testing', 'testing', 'testing']);
+  assert.deepEqual(shown(['question', 'permission', 'stuck', 'finished', 'idle'].map((look) => session(look))), ['question', 'permission', 'stuck', 'finished', 'idle']);
+  assert.deepEqual(shown([session('slot', 'toolkit-docs')]), ['slot']);
+  assert.equal(status.withSlotHolders([session('background')], windows)[0].background, 0);
+  assert.deepEqual(status.withSlotHolders([{ ...session('slot'), titled: false }], windows)[0].status, 'slot');
+  assert.equal(status.cardDescription({ ...session('testing'), since: now - 120_000 }, now), 'holds the test slot · 2m');
+  assert.equal(status.waitingCount(status.withSlotHolders([session('slot')], windows)), 0);
+});
+
+test('a malformed holder in a window file marks no session', () => {
+  for (const holder of [undefined, null, 5, '', 'Toolkit API', '../x', ['toolkit-api']])
+    assert.equal(status.withSlotHolders([{ id: 'a', titled: true, name: 'toolkit-api', status: 'slot' }], [{ pid: 7, folder: 'x', sessions: [], holder }])[0].status, 'slot', String(holder));
 });

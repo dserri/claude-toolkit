@@ -80,6 +80,7 @@ All machine-scoped, under `claudeToolkit.` in VS Code settings:
 | Setting | Default | Meaning |
 |---|---|---|
 | `workerLayout` | `beside` | Coordinator workers open beside the coordinator, or `tabs` for full-width tabs |
+| `parkQueuedWorkers` | `true` | The coordinator closes workers waiting in the test-slot queue and resumes them on the grant; `false` keeps them open |
 | `stuckMinutes` | `15` | Minutes without events before a working session shows as possibly stuck (read-only tool calls such as Read or Grep produce no events) |
 | `claudePath` | `claude` from `PATH` | Claude Code executable |
 | `pluginDir` | `<clone>/plugins/toolkit` | Toolkit plugin folder (coordinator only) |

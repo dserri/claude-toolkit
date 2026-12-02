@@ -1,11 +1,10 @@
 const path = require('node:path');
 const status = require('./status-core');
 
-const WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const REQUEST_FILE = /^([^/\\]+)\.json$/;
 const COORDINATOR_TAB = 'coordinator';
 const PLAIN_TAB = 'claude';
-const CHAT_NAME = /^claude(-\d+)?$/;
+const GRANT_PROMPT = 'The coordinator granted you the test slot while your session was parked: check that .coord/test-slot.md names you as Holder, then continue the validation you were waiting for.';
 const COORDINATOR_PROMPT = 'Start-up: report the team recap if one is in your context, then read the board in .coord/ and summarize the open work and what you need from me.';
 const EXCLUDE_ENTRY = '.coord/';
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -13,9 +12,7 @@ const MAX_PREFIX_LENGTH = 50;
 const FIRST_COLUMN = 1;
 const SECOND_COLUMN = 2;
 
-const isChatName = (name) => typeof name === 'string' && CHAT_NAME.test(name);
-
-const isWorkerName = (name) => typeof name === 'string' && WORKER_NAME.test(name) && name !== COORDINATOR_TAB && !isChatName(name);
+const { isChatName, isWorkerName } = status;
 
 const trimHyphens = (value) => value.replace(/^-+|-+$/g, '');
 
@@ -149,18 +146,78 @@ const requestedWorkerArgs = ({ projectFolder, pluginDir, name, sessionRecord }) 
   ];
 };
 
-const activeWorkers = (teamJson) => {
+const grantWorkerArgs = ({ projectFolder, pluginDir, name, sessionRecord }) => {
+  assertWorkerName(name);
+
+  const sessionId = recordedSessionId(sessionRecord);
+
+  if (!sessionId)
+    throw new Error(`No recorded session for ${workerSessionName(projectFolder, name)}.`);
+
+  return [
+    '--resume', sessionId,
+    ...commonArgs(pluginDir),
+    '--agent', 'toolkit:worker',
+    GRANT_PROMPT,
+  ];
+};
+
+const parseTeam = (teamJson) => {
   const team = JSON.parse(teamJson);
 
   if (!Array.isArray(team))
     throw new Error('team.json must be a JSON array.');
 
-  return team
-    .filter((entry) => entry?.state === 'active' && isWorkerName(entry.name))
-    .map((entry) => entry.name);
+  return team;
 };
 
-const REQUEST_ACTIONS = ['open', 'close'];
+const workersInState = (team, state) => team
+  .filter((entry) => entry?.state === state && isWorkerName(entry.name))
+  .map((entry) => entry.name);
+
+const activeWorkers = (teamJson) => workersInState(parseTeam(teamJson), 'active');
+
+const SLOT_QUEUE = /^Queue:(.*)$/m;
+const SLOT_HOLDER = /^Holder: *(\S*)/m;
+const NO_SLOT_ENTRY = 'none';
+
+const slotHolder = ({ projectFolder, slotText }) => {
+  const holder = SLOT_HOLDER.exec(slotText ?? '')?.[1];
+
+  return holder !== NO_SLOT_ENTRY && isWorkerName(holder) ? workerSessionName(projectFolder, holder) : null;
+};
+
+const slotQueue = (slotText) => {
+  const line = SLOT_QUEUE.exec(slotText ?? '')?.[1] ?? '';
+
+  return line.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '' && entry !== NO_SLOT_ENTRY);
+};
+
+const parkedWorkers = ({ projectFolder, teamJson, slotText }) => {
+  let team;
+
+  try {
+    team = parseTeam(teamJson);
+  } catch {
+    return undefined;
+  }
+
+  const queue = slotQueue(slotText);
+
+  return workersInState(team, 'parked').map((name) => {
+    const index = queue.indexOf(name);
+
+    return { name, sessionName: workerSessionName(projectFolder, name), place: index === -1 ? null : index + 1 };
+  });
+};
+
+const resumeRequestWorker = ({ request, parked }) => {
+  const worker = request?.worker;
+
+  return isWorkerName(worker) && Array.isArray(parked) && parked.some((entry) => entry.name === worker) ? worker : undefined;
+};
+
+const REQUEST_ACTIONS = ['open', 'close', 'park', 'grant'];
 
 const requestedAction = (request, name) => {
   if (request === null || typeof request !== 'object' || Array.isArray(request) || request.name !== name)
@@ -174,7 +231,7 @@ const requestedAction = (request, name) => {
   return keys === 'action,name' && REQUEST_ACTIONS.includes(request.action) ? request.action : undefined;
 };
 
-const validateRequest = ({ fileName, content, openTabs, briefExists }) => {
+const validateRequest = ({ fileName, content, openTabs, briefExists, sessionRecorded, parkingEnabled = true }) => {
   const fileMatch = REQUEST_FILE.exec(fileName);
 
   if (!fileMatch || !isWorkerName(fileMatch[1]))
@@ -192,10 +249,16 @@ const validateRequest = ({ fileName, content, openTabs, briefExists }) => {
   const action = requestedAction(request, name);
 
   if (!action)
-    return { ok: false, name, reason: `The request must be exactly {"name": "${name}"}, optionally with "action": "open" or "close".` };
+    return { ok: false, name, reason: `The request must be exactly {"name": "${name}"}, optionally with "action": "open", "close", "park" or "grant".` };
 
   if (action === 'close')
     return { ok: true, name, action };
+
+  if (action === 'park')
+    return parkingEnabled ? { ok: true, name, action } : { ok: false, name, action, reason: 'Parking is switched off on this machine (claudeToolkit.parkQueuedWorkers), so the tab stays open.' };
+
+  if (action === 'grant' && openTabs.includes(name))
+    return { ok: false, name, action, reason: `${name} is already running in its tab: send it the grant by message.` };
 
   if (openTabs.includes(name))
     return { ok: false, name, action, reason: `A tab named ${name} is already open.` };
@@ -203,13 +266,14 @@ const validateRequest = ({ fileName, content, openTabs, briefExists }) => {
   if (!briefExists(name))
     return { ok: false, name, action, reason: `.coord/workers/${name}/brief.md does not exist.` };
 
+  if (action === 'grant' && !sessionRecorded(name))
+    return { ok: false, name, action, reason: `${name} has no recorded session to resume.` };
+
   return { ok: true, name, action };
 };
 
-const CLOSABLE = new Set(['idle', 'finished']);
+const CLOSABLE = { close: new Set(['idle', 'finished']), park: new Set(['idle', 'slot']) };
 const STILL_RUNNING = new Set(['working', 'stuck', 'permission']);
-
-const turnEndDecision = (stop) => (stop.asks || stop.waits || stop.background > 0 ? 'cancel' : 'close');
 
 const readStatusEvents = (readText) => {
   try {
@@ -219,7 +283,9 @@ const readStatusEvents = (readText) => {
   }
 };
 
-const closeDecision = ({ events, requestedAt, now }) => {
+const closeDecision = ({ events, requestedAt, now, action = 'close' }) => {
+  const closable = CLOSABLE[action];
+
   if (events === undefined)
     return 'wait';
 
@@ -227,14 +293,14 @@ const closeDecision = ({ events, requestedAt, now }) => {
   const boundary = ordered.find((event) => event.t > requestedAt && (event.event === 'Stop' || event.event === 'UserPromptSubmit'));
 
   if (boundary)
-    return boundary.event === 'Stop' ? turnEndDecision(boundary) : 'cancel';
+    return boundary.event === 'Stop' && closable.has(status.stopStatus(boundary)) ? 'close' : 'cancel';
 
   if (ordered.length === 0)
     return 'close';
 
   const current = status.sessionState({ id: 'close-check', events: ordered, now, stuckMs: Infinity }).status;
 
-  if (CLOSABLE.has(current))
+  if (closable.has(current))
     return 'close';
 
   return STILL_RUNNING.has(current) ? 'wait' : 'cancel';
@@ -300,6 +366,10 @@ module.exports = {
   withoutFolder,
   activeWorkers,
   closeDecision,
+  grantWorkerArgs,
+  parkedWorkers,
+  resumeRequestWorker,
+  slotHolder,
   coordinatorArgs,
   coordinatorSessionName,
   defaultPluginDir,

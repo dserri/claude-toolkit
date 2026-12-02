@@ -221,20 +221,20 @@ describe('restoreChatArgs', () => {
   });
 });
 
-describe('freshChatRequest', () => {
+describe('freshRequest', () => {
   const now = 1_000_000_000;
 
   test('a request written within the last minute counts', () => {
-    assert.equal(status.freshChatRequest({ at: now - 5000 }, now), true);
+    assert.equal(status.freshRequest({ at: now - 5000 }, now), true);
   });
 
   test('a request left behind for longer is ignored', () => {
-    assert.equal(status.freshChatRequest({ at: now - 61_000 }, now), false);
+    assert.equal(status.freshRequest({ at: now - 61_000 }, now), false);
   });
 
   test('missing, malformed or future timestamps are ignored', () => {
     for (const request of [undefined, null, {}, { at: 'soon' }, { at: Number.NaN }, { at: now + 1000 }])
-      assert.equal(status.freshChatRequest(request, now), false, JSON.stringify(request));
+      assert.equal(status.freshRequest(request, now), false, JSON.stringify(request));
   });
 });
 

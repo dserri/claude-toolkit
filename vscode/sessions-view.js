@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const status = require('./status-core');
+const core = require('./core');
 const registry = require('./registry');
 const sessionFiles = require('./session-files');
 
@@ -11,6 +12,7 @@ const STALE_MS = 6 * 3_600_000;
 const REFRESH_MS = 15_000;
 const HIDDEN_SESSIONS = 'hiddenSessions';
 const SESSION_ORDER = 'sessionOrder';
+const CARD_ICONS = { parked: 'debug-pause', testing: 'play' };
 const DRAG_MIME = 'application/vnd.code.tree.claudetoolkit.sessions';
 
 const statusDir = () => path.join(os.homedir(), '.agent-status');
@@ -18,9 +20,11 @@ const sessionsDir = () => path.join(statusDir(), 'sessions');
 const windowsDir = () => path.join(statusDir(), 'windows');
 const focusDir = () => path.join(statusDir(), 'focus');
 const chatDir = () => path.join(statusDir(), 'chat');
+const resumeDir = () => path.join(statusDir(), 'resume');
 const ownWindowFile = () => path.join(windowsDir(), `${process.pid}.json`);
 const focusFile = (pid) => path.join(focusDir(), `${pid}.json`);
 const chatFile = (pid) => path.join(chatDir(), `${pid}.json`);
+const resumeFile = (pid) => path.join(resumeDir(), `${pid}.json`);
 
 const writeFocusRequest = (windowPid, session) => registry.writeAtomically(focusFile(windowPid), JSON.stringify({ session: session.name, pid: session.pid, at: Date.now() }));
 
@@ -46,10 +50,11 @@ const readSessions = (now, stuckMs) => {
 const readWindows = () => registry.readLiveWindows(windowsDir(), isAlive);
 
 class SessionsProvider {
-  constructor(tabsBySession, plainTabs, chats, globalState) {
+  constructor(tabsBySession, plainTabs, chats, board, globalState) {
     this.tabsBySession = tabsBySession;
     this.plainTabs = plainTabs;
     this.chats = chats;
+    this.board = board;
     this.globalState = globalState;
     this.sessions = [];
     this.allSessions = [];
@@ -73,7 +78,7 @@ class SessionsProvider {
     this.windows = readWindows();
 
     const { sessions, unreadableIds } = readSessions(now, stuckMs);
-    const all = status.latestPerProcess(status.latestPerTitle(status.dropEnded(sessions, isAlive)));
+    const all = status.withSlotHolders(status.latestPerProcess(status.latestPerTitle(status.dropEnded(sessions, isAlive))), this.windows);
     const stored = this.storedHidden();
     const hidden = status.pruneHidden(stored, all, unreadableIds);
 
@@ -85,9 +90,11 @@ class SessionsProvider {
 
     const split = status.splitHidden(all, hidden);
 
+    const parked = status.parkedCards({ windows: this.windows, sessions: all, now });
+
     this.sessions = split.visible;
     this.hiddenSessions = split.hidden;
-    this.groups = status.orderedGroups(status.groupByProject(this.sessions), this.globalState.get(SESSION_ORDER, {}));
+    this.groups = status.orderedGroups(status.groupByProject([...this.sessions, ...parked]), this.globalState.get(SESSION_ORDER, {}));
     this.renameActivePlainTab(all);
     this.recordChatSessions(all);
     this.updateStatusBar();
@@ -104,6 +111,8 @@ class SessionsProvider {
         folder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '',
         sessions: tabs.map((tab) => tab.name),
         pids: [...this.tabPids.keys()],
+        parked: this.board.parked(),
+        holder: this.board.holder(),
       }));
       this.refresh();
     } catch (error) {
@@ -273,8 +282,50 @@ class SessionsProvider {
 
     fs.rmSync(file, { force: true });
 
-    if (status.freshChatRequest(request, Date.now()))
+    if (status.freshRequest(request, Date.now()))
       this.chats.open();
+  }
+
+  showParked(card) {
+    void vscode.window.showInformationMessage(status.parkedNotice(card), 'Resume now').then((choice) => {
+      if (choice === 'Resume now')
+        this.resumeParked(card);
+    });
+  }
+
+  resumeParked(card) {
+    if (card.windowPid === process.pid) {
+      this.board.resume(card.worker);
+
+      return;
+    }
+
+    const holder = this.windows.find((entry) => entry.pid === card.windowPid);
+
+    if (!holder) {
+      void vscode.window.showInformationMessage(`Open the ${card.project} folder in VS Code first: ${card.name} resumes in its project's window.`);
+
+      return;
+    }
+
+    registry.writeAtomically(resumeFile(holder.pid), JSON.stringify({ worker: card.worker, at: Date.now() }));
+    void vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(holder.folder), { forceNewWindow: true });
+  }
+
+  receiveResumeRequest() {
+    const file = resumeFile(process.pid);
+
+    if (!fs.existsSync(file))
+      return;
+
+    const request = registry.readJson(file);
+
+    fs.rmSync(file, { force: true });
+
+    const worker = status.freshRequest(request, Date.now()) ? core.resumeRequestWorker({ request, parked: this.board.parked() }) : undefined;
+
+    if (worker)
+      this.board.resume(worker);
   }
 
   location(session) {
@@ -289,6 +340,12 @@ class SessionsProvider {
   }
 
   focus(session) {
+    if (session.status === 'parked') {
+      this.showParked(session);
+
+      return;
+    }
+
     const location = this.location(session);
     const action = status.clickAction(location);
 
@@ -379,12 +436,19 @@ class SessionsProvider {
 
     item.id = `session:${session.id}`;
     item.description = status.cardDescription(session, this.now);
-    item.iconPath = new vscode.ThemeIcon('circle-filled', new vscode.ThemeColor(look.color));
-    item.tooltip = [look.label, where, session.last].filter(Boolean).join('\n');
-    item.contextValue = this.hiddenSessions.includes(session) ? 'hiddenSession' : 'session';
+    item.iconPath = new vscode.ThemeIcon(CARD_ICONS[session.status] ?? 'circle-filled', new vscode.ThemeColor(look.color));
+    item.tooltip = session.status === 'parked' ? status.parkedNotice(session) : [look.label, where, session.last].filter(Boolean).join('\n');
+    item.contextValue = this.itemContext(session);
     item.command = { command: 'claudeToolkit.focusSession', title: 'Show tab', arguments: [session] };
 
     return item;
+  }
+
+  itemContext(session) {
+    if (session.status === 'parked')
+      return 'parkedSession';
+
+    return this.hiddenSessions.includes(session) ? 'hiddenSession' : 'session';
   }
 
   getChildren(element) {
@@ -432,11 +496,12 @@ const watch = (directory, pattern, onEvent) => {
   return watcher;
 };
 
-const registerSessionsView = (context, tabsBySession, plainTabs, chats) => {
-  const provider = new SessionsProvider(tabsBySession, plainTabs, chats, context.globalState);
+const registerSessionsView = (context, tabsBySession, plainTabs, chats, board) => {
+  const provider = new SessionsProvider(tabsBySession, plainTabs, chats, board, context.globalState);
 
   // A request left for an earlier window with this process id is not for this one.
   fs.rmSync(chatFile(process.pid), { force: true });
+  fs.rmSync(resumeFile(process.pid), { force: true });
 
   const refresh = () => provider.refresh();
   const timer = setInterval(refresh, REFRESH_MS);
@@ -447,6 +512,7 @@ const registerSessionsView = (context, tabsBySession, plainTabs, chats) => {
     watch(windowsDir(), '*.json', refresh),
     watch(focusDir(), `${process.pid}.json`, () => provider.receiveFocusRequest()),
     watch(chatDir(), `${process.pid}.json`, () => provider.receiveChatRequest()),
+    watch(resumeDir(), `${process.pid}.json`, () => provider.receiveResumeRequest()),
     { dispose: () => clearInterval(timer) },
     { dispose: () => fs.rmSync(ownWindowFile(), { force: true }) },
     vscode.window.createTreeView(VIEW_ID, { treeDataProvider: provider, dragAndDropController: dragAndDrop(provider) }),
